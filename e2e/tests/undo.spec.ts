@@ -151,6 +151,7 @@ test("an undo whose element B erased is dropped with a message and nothing comes
   const { pageA, pageB } = session
   try {
     await drawRectangle(pageA, [100, 100], [220, 180])
+    await expectBoth([pageA, pageB], drawn)
     await drag(pageA, [160, 140], [360, 240])
     await expectBoth([pageA, pageB], moved)
 
@@ -178,6 +179,7 @@ test("if B moved the element after A, A's undo still applies A's previous positi
   const { pageA, pageB } = session
   try {
     await drawRectangle(pageA, [100, 100], [220, 180])
+    await expectBoth([pageA, pageB], drawn)
     await drag(pageA, [160, 140], [360, 240])
     await expectBoth([pageA, pageB], moved)
 
@@ -234,6 +236,7 @@ test("Ctrl+Z inside the text editor is the editor's own undo; text edits undo on
 test("a reload clears the stacks and keeps the board", async ({ page }) => {
   await createBoard(page)
   await drawRectangle(page, [100, 100], [220, 180])
+  await expectRectangle(page, drawn)
   await drag(page, [160, 140], [360, 240])
   await expectRectangle(page, moved)
   await expect(page.locator(undoButton)).toBeEnabled()
