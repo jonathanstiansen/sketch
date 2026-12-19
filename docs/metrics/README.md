@@ -13,7 +13,7 @@ Tests are not included.
 
 ## How it updates
 
-The **Complexity trend** workflow runs on every push to main. It measures each main commit that is not in the CSV yet, then merges the updated CSV and chart into main through a pull request. The history before this workflow was backfilled from the first-parent history of the branch that added it.
+The **Complexity trend** workflow runs on every push to main. It measures each main commit that is not in the CSV yet, then publishes the updated CSV and chart as the `complexity-trend` artifact on the workflow run. To refresh the checked-in chart, run the backfill on a branch from main and include both files in a reviewed pull request. The history before this workflow was backfilled from the first-parent history of the branch that added it.
 
 To update it locally:
 
