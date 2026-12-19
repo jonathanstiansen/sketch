@@ -413,7 +413,8 @@ function snapshotOf(element: SVGElement): ElementSnapshot | undefined {
   const seed = Number(element.getAttribute(SEED))
   if (!isElementKind(kind) || !isSeed(seed)) return undefined
   const { box, points } = committedShape(element)
-  return { kind, ...box, points, text: text ?? "", seed, style: styleOf(element) }
+  const snapshot = { kind, ...box, points, text: text ?? "", seed, style: styleOf(element) }
+  return isLabelKind(kind) ? { ...snapshot, label: labelOf(element) } : snapshot
 }
 
 function labelBox(element: Element, box: Box): Box | undefined {

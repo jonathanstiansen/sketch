@@ -3,10 +3,10 @@ import { MIN_SIZE, groupBox, isBlankText, textBox, textLines, type Box, type Poi
 import type { ElementSnapshot } from "./element_history.ts"
 import { clampGroupDelta } from "./selection_logic.ts"
 import { focusContext, shortcutFor, type ShortcutInput } from "./shortcuts.ts"
-import { isElementKind } from "./tools.ts"
+import { isElementKind, isLabelKind } from "./tools.ts"
 import { isSeed } from "../elements/dom.ts"
 import { isStyleToken, styleForKind, styleFrom, type ElementStyle } from "../elements/style.ts"
-import { CLIPBOARD_ACTIONS, GEOMETRY, KIND_SPECS, STYLE_PROPERTIES, type ClipboardActionId, type StyleProperty } from "../generated/manifest.ts"
+import { ANCHOR_SCALE, CLIPBOARD_ACTIONS, GEOMETRY, KIND_SPECS, STYLE_PROPERTIES, type ClipboardActionId, type StyleProperty } from "../generated/manifest.ts"
 
 export const ENVELOPE_TYPE = "sketch/elements"
 export const ENVELOPE_VERSION = 1
@@ -77,6 +77,14 @@ function styleOf(value: Record<string, unknown>, kind: keyof typeof KIND_SPECS):
   return styleForKind(kind, styleFrom((property) => value[property]))
 }
 
+function withLabel(snapshot: ElementSnapshot, label: unknown): ElementSnapshot | undefined {
+  if (label === undefined) return snapshot
+  if (!isLabelKind(snapshot.kind) || !isRecord(label)) return undefined
+  const { x, y } = label
+  if (!isCoordinate(x) || !isCoordinate(y) || x > ANCHOR_SCALE || y > ANCHOR_SCALE) return undefined
+  return { ...snapshot, label: { x, y } }
+}
+
 export function validElement(value: unknown): ElementSnapshot | undefined {
   if (!isRecord(value)) return undefined
   const { kind, seed } = value
@@ -87,11 +95,11 @@ export function validElement(value: unknown): ElementSnapshot | undefined {
   const text = textOf(value.text, kind)
   const style = styleOf(value, kind)
   if (points === undefined || text === undefined || style === undefined) return undefined
-  return { kind, ...box, points, text, seed, style }
+  return withLabel({ kind, ...box, points, text, seed, style }, value.label)
 }
 
-function flat({ kind, x, y, width, height, points, text, seed, style }: ElementSnapshot): Record<string, unknown> {
-  return { kind, x, y, width, height, points, text, ...style, seed }
+function flat({ kind, x, y, width, height, points, text, seed, style, label }: ElementSnapshot): Record<string, unknown> {
+  return { kind, x, y, width, height, points, text, ...style, seed, label }
 }
 
 export function encodeElements(elements: readonly ElementSnapshot[]): string {

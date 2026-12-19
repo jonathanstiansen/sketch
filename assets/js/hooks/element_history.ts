@@ -2,8 +2,9 @@ import { hasShape, isRecord } from "./payload.ts"
 import { BINDING_ENDS, bindingsFrom, type Binding, type BindingEnd, type Bindings } from "./binding_logic.ts"
 import type { Box, Point } from "./canvas_logic.ts"
 import { History, type Recorded } from "./history_logic.ts"
-import { isElementKind } from "./tools.ts"
+import { isElementKind, isLabelKind } from "./tools.ts"
 import { focusContext, shortcutFor, type ShortcutInput } from "./shortcuts.ts"
+import type { LabelOffset } from "../elements/label.ts"
 import { isSeed } from "../elements/dom.ts"
 import { isStyleToken, styleFrom, type ElementStyle } from "../elements/style.ts"
 import { HISTORY_ACTIONS, STYLE_PROPERTIES, type ClientEventPayloads, type ElementKind, type HistoryActionId, type StyleProperty } from "../generated/manifest.ts"
@@ -14,6 +15,7 @@ export interface ElementSnapshot extends Box {
   readonly text: string
   readonly seed: number
   readonly style: ElementStyle
+  readonly label?: LabelOffset
   readonly bindings?: Bindings
 }
 
@@ -27,7 +29,7 @@ export type ElementChange =
       readonly points: readonly Point[]
       readonly text?: string
       readonly bindings?: BindingChange
-      readonly label?: { readonly x: number; readonly y: number }
+      readonly label?: LabelOffset
     }
   | { readonly event: "commit_style"; readonly property: StyleProperty; readonly value: string }
 
@@ -70,6 +72,10 @@ function bindingPayloads(bindings: BindingChange): { start_binding?: ReturnType<
   )
 }
 
+function eventLabel(kind: ElementKind, { label_x: x, label_y: y }: Record<string, unknown>) {
+  return isLabelKind(kind) && typeof x === "number" && typeof y === "number" ? { label: { x, y } } : {}
+}
+
 export function recordedElement(value: unknown): Recorded<ElementSnapshot> | undefined {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.text !== "string") return undefined
   const { kind, seed } = value
@@ -88,6 +94,7 @@ export function recordedElement(value: unknown): Recorded<ElementSnapshot> | und
       seed,
       style: styleFrom((property) => value[property]),
       bindings: eventBindings(value),
+      ...eventLabel(kind, value),
     },
   }
 }
@@ -97,8 +104,8 @@ export function recordedElements(value: unknown): Recorded<ElementSnapshot>[] {
   return value.flatMap((element) => recordedElement(element) ?? [])
 }
 
-export function createPayload({ kind, x, y, width, height, points, text, seed, style, bindings = {} }: ElementSnapshot, dragId: string): ClientEventPayloads["create_element"] {
-  return { kind, drag_id: dragId, x, y, width, height, points, text, seed, ...style, ...bindingPayloads(bindings) }
+export function createPayload({ kind, x, y, width, height, points, text, seed, style, label, bindings = {} }: ElementSnapshot, dragId: string): ClientEventPayloads["create_element"] {
+  return { kind, drag_id: dragId, x, y, width, height, points, text, seed, ...style, ...bindingPayloads(bindings), ...(label === undefined ? {} : { label }) }
 }
 
 export function positionPayload(elementId: string, { x, y }: Extract<ElementChange, { event: "commit" }>, dragId: string): ClientEventPayloads["commit"] {
