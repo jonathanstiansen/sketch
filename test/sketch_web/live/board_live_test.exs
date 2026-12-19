@@ -9,15 +9,6 @@ defmodule SketchWeb.BoardLiveTest do
     %{board: Canvas.create_board!()}
   end
 
-  test "clicking add renders a rectangle", %{conn: conn, board: board} do
-    {:ok, view, _html} = live(conn, ~p"/b/#{board.id}")
-
-    view |> element("#add-rectangle") |> render_click()
-
-    assert [rectangle] = Canvas.list_elements_for_board!(board.id)
-    assert has_element?(view, "#element-#{rectangle.id}[data-version='0']")
-  end
-
   @drag_id "11111111-2222-4333-8444-555555555555"
 
   defp create_params(x, y, width, height) do
@@ -176,7 +167,13 @@ defmodule SketchWeb.BoardLiveTest do
     render_hook(creator, "create_element", Map.put(create_params(10, 20, 120, 80), "seed", seed))
 
     assert [%{id: id, seed: ^seed}] = Canvas.list_elements_for_board!(board.id)
-    path = SketchWeb.HandDrawn.rectangle(120, 80, seed)
+
+    path =
+      SketchWeb.HandDrawn.rectangle(
+        120,
+        80,
+        SketchWeb.HandDrawn.pen(%{seed: seed, style: Sketch.Canvas.style_defaults()})
+      )
 
     {:ok, reloaded, _html} = live(conn, ~p"/b/#{board.id}")
 
@@ -246,24 +243,6 @@ defmodule SketchWeb.BoardLiveTest do
     rectangle = Canvas.create_element!(rectangle(%{x: 5, y: 6, board_id: board.id}))
     {:ok, view, _html} = live(conn, ~p"/b/#{board.id}")
     assert has_element?(view, "#element-#{rectangle.id}")
-  end
-
-  test "a create broadcast for an already loaded rectangle is not counted twice", %{
-    conn: conn,
-    board: board
-  } do
-    existing = Canvas.create_element!(rectangle(%{x: 100, y: 100, board_id: board.id}))
-    {:ok, view, _html} = live(conn, ~p"/b/#{board.id}")
-
-    send(view.pid, %Phoenix.Socket.Broadcast{
-      event: "create",
-      payload: Canvas.element_event(existing)
-    })
-
-    view |> element("#add-rectangle") |> render_click()
-
-    assert [_existing, added] = Canvas.list_elements_for_board!(board.id)
-    assert {added.x, added.y} == {250, 250}
   end
 
   test "unknown and malformed ids redirect without creating a board", %{conn: conn} do
@@ -367,7 +346,12 @@ defmodule SketchWeb.BoardLiveTest do
       assert [%{kind: :arrow, id: id} = arrow] = Canvas.list_elements_for_board!(board.id)
       assert Enum.map(arrow.points, &{&1.x, &1.y}) == [{200, 80}, {0, 0}]
 
-      stroke = SketchWeb.HandDrawn.line(%{x: 200, y: 80}, %{x: 0, y: 0}, arrow.seed)
+      stroke =
+        SketchWeb.HandDrawn.line(
+          %{x: 200, y: 80},
+          %{x: 0, y: 0},
+          SketchWeb.HandDrawn.pen(%{seed: arrow.seed, style: Sketch.Canvas.style_defaults()})
+        )
 
       assert has_element?(
                view,

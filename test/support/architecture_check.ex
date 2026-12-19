@@ -265,6 +265,40 @@ defmodule Sketch.ArchitectureCheck do
     |> Regex.compile!()
   end
 
+  @doc """
+  Files in `lib/` and `assets/js/` that name more than `max_named` of the style `properties`
+  (A24), as `snake_case` or as a `data-kebab-case` attribute: a hand-written list of style
+  properties, which goes stale when the registry gains one. Files equal to or under an
+  `allowed_paths` entry are skipped.
+  """
+  @spec style_enumeration_violations(Path.t(), [atom()], [String.t()], pos_integer()) ::
+          [violation()]
+  def style_enumeration_violations(root, properties, allowed_paths, max_named \\ 2) do
+    root
+    |> source_files(~w(lib assets/js), ~w(.ex .exs .heex .ts .tsx .js .mjs))
+    |> Enum.reject(&allowed_path?(&1, allowed_paths))
+    |> Enum.flat_map(fn file ->
+      source = root |> Path.expand() |> Path.join(file) |> File.read!()
+      named = Enum.filter(properties, &names_property?(source, &1))
+
+      if length(named) > max_named,
+        do: [
+          violation(
+            "A24",
+            file,
+            "names #{length(named)} style properties (#{Enum.join(named, ", ")}); derive them from Sketch.Canvas.style_properties/0"
+          )
+        ],
+        else: []
+    end)
+  end
+
+  defp names_property?(source, property) do
+    snake = Atom.to_string(property)
+    kebab = String.replace(snake, "_", "-")
+    Regex.match?(~r/\b(?:#{Regex.escape(snake)}|#{Regex.escape(kebab)})\b/, source)
+  end
+
   defp allowed_path?(file, allowed_paths),
     do: Enum.any?(allowed_paths, &(file == &1 or String.starts_with?(file, &1)))
 
@@ -482,7 +516,8 @@ defmodule Sketch.ArchitectureCheck do
   @type board_events :: %{
           transient: [map()],
           durable: [map()],
-          durable_broadcasts: [String.t()]
+          durable_broadcasts: [String.t()],
+          presence_broadcasts: [String.t()]
         }
 
   @doc """
@@ -548,6 +583,34 @@ defmodule Sketch.ArchitectureCheck do
       |> Enum.flat_map(&matching_lines(root, &1, @server_broadcast, "A10", "broadcast"))
 
     raw_pushes ++ broadcasts
+  end
+
+  @doc """
+  Calls in `assets/js/` outside `allowed_paths` that push one of `durable_events` with
+  `pushClientEvent`, which would write to the board without recording an undo entry (ADR 0015).
+  A call may span lines.
+  """
+  @spec durable_push_violations(Path.t(), [String.t()], [String.t()]) :: [violation()]
+  def durable_push_violations(root, durable_events, allowed_paths) do
+    names = Enum.map_join(durable_events, "|", &Regex.escape/1)
+    pattern = Regex.compile!(~s/\\bpushClientEvent\\(\\s*[^,()]+,\\s*"(?:#{names})"/)
+
+    root
+    |> source_files(~w(assets/js), ~w(.ts .tsx .js .mjs))
+    |> Enum.reject(&allowed_path?(&1, allowed_paths))
+    |> Enum.flat_map(fn relative_path ->
+      source = root |> Path.expand() |> Path.join(relative_path) |> File.read!()
+
+      for [{offset, _length}] <- Regex.scan(pattern, source, return: :index) do
+        line = source |> binary_part(0, offset) |> String.split("\n") |> length()
+
+        violation(
+          "durable_push",
+          "#{relative_path}:#{line}",
+          "durable push outside the mutation layer"
+        )
+      end
+    end)
   end
 
   defp functions(source) do
@@ -686,7 +749,9 @@ defmodule Sketch.ArchitectureCheck do
   end
 
   defp forwarded_event_violations(functions, events, subject) do
-    known = Enum.map(events.transient, & &1.relays_as) ++ events.durable_broadcasts
+    known =
+      Enum.map(events.transient, & &1.relays_as) ++
+        events.durable_broadcasts ++ events.presence_broadcasts
 
     for %{name: :handle_info, args: [{:%, _, [_struct, {:%{}, _, fields}]} | _rest]} <- functions,
         {:event, event} <- fields,

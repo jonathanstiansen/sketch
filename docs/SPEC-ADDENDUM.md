@@ -219,7 +219,9 @@ other viewers' pointers on the canvas, with a name label, live.
   axis) and a non-negative `seq`, and broadcasts
   `{viewer_id, name, color, x, y, seq}` on the board topic to every other view.
   Leaving the canvas or hiding the tab pushes `cursor_leave` `{seq}`, relayed as
-  `{viewer_id, seq}`; `seq` is one counter per view shared by both events.
+  `{viewer_id, seq, left: true}`; `seq` is one counter per view shared by both events.
+  Each receiving view batches what it receives: it keeps each viewer's latest entry
+  and pushes them as one `cursors` event at most every 16 ms (ADR 0018).
   Cursors are never persisted: they cause no database query (A10).
 - **Receivers** drop a message whose `seq` is not newer than the newest message
   or leave seen for that `viewer_id`, and remove a cursor after 2000 ms without
@@ -338,3 +340,104 @@ per-element actions; there is no new durable action and no new merge rule.
 Still excluded: group resize and rotation, Alt+drag of a group (Alt+drag
 copies the pressed element only), grouping as a stored object, and selection
 shared between viewers.
+
+## D14 — Who's on the board, and cursors that stay (2026-11-05, see ADR 0012)
+
+The human asked on 2026-11-05 for two changes to D11: a remote cursor stays
+visible the whole time it is over the canvas, and the header shows everyone on
+the board with a way to go to them. This lifts the D11 exclusion of a "who's
+online" roster.
+
+- **Cursors stay while on the canvas**: the 2000 ms silence timeout of D11 is
+  removed. A cursor is removed when its viewer's pointer leaves the canvas or
+  its tab is hidden (`cursor_leave`, as before) or when the viewer leaves the
+  board (its LiveView process ends). A cursor resting on the canvas is shown to
+  a viewer who opens the board later: every view that has a cursor on the
+  canvas re-sends its last `cursor` message when a new viewer arrives. A
+  reconnecting view clears the cursors it shows and rebuilds them the same way.
+- **Roster**: the header lists every other viewer on the board as an avatar
+  with their initials in their cursor colour, next to the viewer's own name. An
+  avatar is a button that scrolls the canvas so that viewer's cursor is in the
+  middle of the viewport (zoom unchanged) and briefly highlights it. It is
+  disabled, and says so, while that viewer's pointer is not on the canvas. A
+  viewer alone on the board sees "Just you here".
+- **Transport**: Phoenix.Presence tracks each view on the board topic with its
+  name, colour and whether its pointer is on the canvas. That flag changes only
+  when a cursor enters or leaves, never per move, so cursor traffic is the same
+  as in D11. Nothing is stored (A10).
+
+Still excluded: user accounts, editable or persistent names, follow mode (a jump
+is one scroll, not a camera that keeps tracking), chat and cursor history.
+
+Consequences for the earlier decisions:
+
+- D11: the 2000 ms cursor timeout and the "who's online" roster exclusion no
+  longer apply. Previews (D2, D3) keep their 2000 ms timeout.
+
+## D16 — Sloppiness (2026-11-05, see ADR 0014)
+
+The human asked on 2026-11-05 for lines and shapes to look more or less
+hand-drawn. This lifts the D9 and D10 exclusion of per-element roughness for
+one property: **sloppiness**, a style property of the registry (ADR 0006).
+
+- **Levels**: Architect (clean lines), Artist (the hand-drawn look of ADR 0005,
+  and the default, so every existing element looks as before) and Cartoonist
+  (twice the artist's jitter). Each level has a roughness in percent that
+  scales the jitter of the end points, bows and ellipse anchors, with the same
+  integer arithmetic on the server and the client.
+- **Kinds**: every kind drawn with hand-drawn strokes takes it: rectangle,
+  diamond, ellipse, line, arrow and note. Freehand strokes and text are not
+  hand-drawn and keep the default.
+- **Everything else is ordinary styling**: the properties panel offers it with
+  an icon drawn by the hand-drawn line itself, it previews live, commits with
+  `commit_style`, undoes, copies and pastes like every other property, and a
+  clipboard copied before it existed pastes as Artist.
+- **Storage**: one new column with a default and generated CHECK constraints
+  (an expand-only migration); a client that does not send it gets Artist.
+
+Consequences for the earlier decisions:
+
+- D9 and D10: roughness is now per element, through this property only. Fill
+  styles such as hachure stay excluded.
+- Re-choosing the active drawing tool clears the selection, as choosing another
+  drawing tool already did, so a style picked for the next shape never
+  restyles the one just drawn and selected.
+
+## D17 — No "Add rectangle" button (2026-11-05)
+
+The header's "Add rectangle" button is removed. Rectangles are created with the
+Rectangle tool (R): a drag draws one, and a click places one of the default size
+at the pointer. This still meets SPEC "Create rectangles" through the same Ash
+`create_element` action.
+
+- The `add-rectangle` board event and its `created` reply push are removed. Every
+  create now comes from the canvas hook, which records its own undo entry from
+  the `create_element` reply.
+- The server no longer picks a cascading position for new rectangles; the
+  pointer chooses it.
+
+## D18 — Arrows and lines attach to shapes (2026-11-05, see ADR 0016)
+
+- **Attaching**: releasing an arrow or line end over a rectangle, diamond, ellipse, text or note,
+  or within 12 screen pixels of its box, attaches that end at the release point, moved onto the
+  box edge when it was outside. A shape under the pointer wins over one whose margin is. Drawing
+  does it for both ends, and dragging an endpoint handle re-attaches or detaches the end it drags.
+  While an end is dragged, the shape it would attach to is highlighted.
+- **Following**: an attached end follows its shape when anyone moves or resizes the shape, live
+  during the drag in every browser, after undo and redo, and after a reload. Moving a shape is
+  still one write and one undo step.
+- **Letting go**: moving an arrow without the shapes it is attached to detaches those ends.
+  Erasing a shape leaves its arrows where they are, detached; undoing the erase brings the shape
+  back, but not the attachment.
+- **Copying**: copied or duplicated arrows are pasted detached.
+
+## D19 — Text inside shapes (2026-11-05, see ADR 0017)
+
+- **Typing**: with one rectangle, diamond or ellipse selected, Enter (or a double click) opens a
+  text editor over it. The text is centred, wraps to the shape's width and is clipped to it.
+  Drawing the shape does not open the editor.
+- **Moving the text**: a selected shape with text shows a handle over the text. Dragging it moves
+  the text anywhere inside the shape, never outside. Dragging the shape elsewhere moves the shape
+  with its text.
+- **Everything else**: the text moves, resizes, undoes, copies, pastes and erases with its shape.
+  Other viewers see it once it is committed.

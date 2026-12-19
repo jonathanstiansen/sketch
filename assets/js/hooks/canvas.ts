@@ -6,6 +6,7 @@ import {
   clickBox,
   cornerPoint,
   drawnBox,
+  absolutePoints,
   endpointPoint,
   eraserHits,
   isBlankText,
@@ -41,6 +42,7 @@ import {
   marqueeHits,
   marqueeSelection,
   restyleTargets,
+  selectionAttribute,
   sameSelection,
   selectsAll,
   toggled,
@@ -50,7 +52,7 @@ import {
   type Styled,
 } from "./selection_logic"
 import { TextEditor, type TextLayout } from "./text_editor"
-import { LIVE_POINTS, SEED, isSeed, randomSeed, styleAttribute, styleOf } from "../elements/dom"
+import { LIVE_LABEL_X, LIVE_LABEL_Y, LIVE_POINTS, SEED, isSeed, labelOf, randomSeed, setLiveLabel, styleAttribute, styleOf } from "../elements/dom"
 import {
   DEFAULT_STYLE,
   isStyleProperty,
@@ -61,24 +63,16 @@ import {
   type ElementStyle,
 } from "../elements/style"
 import { StylePanel } from "./style_panel"
-import { History, type Change, type Direction, type Entry, type Recorded, type Replay } from "./history_logic"
-import {
-  positionPayload,
-  shapePayload,
-  stylePayload,
-  createPayload,
-  historyActionFor,
-  isHistoryAction,
-  recordedElement,
-  recordedElements,
-  type ElementChange,
-  type ElementHistory,
-  type ElementSnapshot,
-} from "./element_history"
+import type { Change, Direction } from "./history_logic"
+import { historyActionFor, isHistoryAction, type ElementChange, type ElementSnapshot } from "./element_history"
+import { BoardMutations } from "./mutations"
+import { labelPoint, type LabelOffset } from "../elements/label"
+import { BINDING_ENDS, BINDING_MARGIN, anchorFor, bindingFor, bindingsFrom, bindsEnds, bindsTo, resolvedShape, type Binding, type BindingEnd, type Bindings, type Candidate } from "./binding_logic"
 import { STYLE_PROPERTIES, TEXT_KINDS, type ClipboardActionId, type ElementKind, type TextKind, type ZoomActionId } from "../generated/manifest"
 import {
   DEFAULT_ZOOM,
   anchoredScroll,
+  centeredOn,
   clampScroll,
   clampZoom,
   fitView,
@@ -98,11 +92,14 @@ import {
   defaultSize,
   deletesSelection,
   drawGesture,
+  selectsWhenDrawn,
   keepsSelection,
   drawnKind,
+  editsText,
   escapes,
   isElementKind,
   isPreviewKind,
+  isLabelKind,
   isTextKind,
   isTypedKind,
   isPanKey,
@@ -131,13 +128,15 @@ const SELECT_TOOL_EVENT = "sketch:select-tool"
 const SET_STYLE_EVENT = "sketch:set-style"
 const HISTORY_EVENT = "sketch:history"
 const ZOOM_EVENT = "sketch:zoom"
+const JUMP_TO_VIEWER_EVENT = "sketch:jump-to-viewer"
+const FOUND_CURSOR_CLASS = "remote-cursor-found"
 const ZOOM_ATTRIBUTE = "data-zoom"
 const LINE_HEIGHT_PX = 16
 const HISTORY_STATUS_MS = 3000
 const SELECTED_ATTRIBUTE = "data-selected-element"
 const SELECTED_COUNT_ATTRIBUTE = "data-selected-count"
 const PHX_UPDATE = "phx-update"
-const OBSERVED_ATTRIBUTES = ["x", "y", "width", "height", LIVE_POINTS, ...STYLE_PROPERTIES.map(styleAttribute)]
+const OBSERVED_ATTRIBUTES = ["x", "y", "width", "height", LIVE_POINTS, LIVE_LABEL_X, LIVE_LABEL_Y, ...STYLE_PROPERTIES.map(styleAttribute)]
 const TEXT_KIND_SELECTOR = TEXT_KINDS.map((kind) => `[data-element][data-kind="${kind}"]`).join(", ")
 
 interface PreviewClock {
@@ -151,7 +150,7 @@ interface Throttled extends PreviewClock {
   pointerId: number
 }
 
-type Grip = { mode: "move" } | { mode: "resize"; corner: Corner } | { mode: "endpoint"; endpoint: Endpoint }
+type Grip = { mode: "resize"; corner: Corner } | { mode: "endpoint"; endpoint: Endpoint } | { mode: "label"; start: LabelOffset }
 
 type Edit = Throttled &
   Grip & {
@@ -162,6 +161,7 @@ type Edit = Throttled &
     origin: Shape
     committed: Shape
     shape: Shape
+    label: LabelOffset
   }
 
 interface Draw extends Throttled {
@@ -191,29 +191,29 @@ interface Member {
   committed: Shape
 }
 
-interface GroupDrag extends Throttled {
-  mode: "group"
+interface Move extends Throttled {
+  mode: "move"
   pressedId: string
   members: Member[]
   grab: Point
   shapes: readonly Shape[]
 }
 
-type Gesture = Edit | Draw | Copy | GroupDrag
+type Gesture = Edit | Draw | Copy | Move
 
 function isEdit(gesture: Gesture): gesture is Edit {
-  return gesture.mode === "move" || gesture.mode === "resize" || gesture.mode === "endpoint"
+  return gesture.mode === "resize" || gesture.mode === "endpoint" || gesture.mode === "label"
 }
 
 function claimedRects(gesture: Gesture): SVGElement[] {
   if (isEdit(gesture)) return [gesture.rect]
-  return gesture.mode === "group" ? gesture.members.map(({ rect }) => rect) : []
+  return gesture.mode === "move" ? gesture.members.map(({ rect }) => rect) : []
 }
 
 function editedIds(gesture: Gesture | undefined): string[] {
   if (gesture === undefined) return []
   if (isEdit(gesture)) return [gesture.elementId]
-  return gesture.mode === "group" ? gesture.members.map(({ elementId }) => elementId) : []
+  return gesture.mode === "move" ? gesture.members.map(({ elementId }) => elementId) : []
 }
 
 interface Marquee {
@@ -273,10 +273,6 @@ function isEditable(target: EventTarget | null): boolean {
     target instanceof HTMLElement &&
     (target.isContentEditable || target.closest("input, textarea, select") !== null)
   )
-}
-
-function isOk(reply: unknown): boolean {
-  return isRecord(reply) && reply.ok === true
 }
 
 function keyInput(event: KeyboardEvent): KeyInput {
@@ -434,6 +430,29 @@ function snapshotOf(element: SVGElement): ElementSnapshot | undefined {
   return { kind, ...box, points, text: text ?? "", seed, style: styleOf(element) }
 }
 
+function labelBox(element: Element, box: Box): Box | undefined {
+  const text = element.querySelector<SVGTextElement>("[data-label]")
+  if (text === null || !isLabelKind(element.getAttribute("data-kind") ?? undefined)) return undefined
+  const { x, y, width, height } = text.getBBox()
+  return { x: box.x + x, y: box.y + y, width, height }
+}
+
+function isHandle(name: string | undefined): boolean {
+  return isCorner(name) || isEndpoint(name) || name === "label"
+}
+
+function domBindings(element: Element): Bindings {
+  return bindingsFrom(
+    BINDING_ENDS.flatMap((end) => {
+      const target = element.getAttribute(`data-${end}-target`)
+      const anchorText = element.getAttribute(`data-${end}-anchor`)
+      if (target === null || anchorText === null) return []
+      const binding: Binding = { target, anchor: integerPair(anchorText) }
+      return [[end, binding] as const]
+    }),
+  )
+}
+
 function setSize(svg: SVGSVGElement, name: "width" | "height", length: number): void {
   if (svg.getAttribute(name) !== String(length)) svg.setAttribute(name, String(length))
 }
@@ -462,18 +481,48 @@ function releaseElement(element: Element): void {
 
 function gripPoint({ box, points }: Shape, grip: Grip): Point {
   if (grip.mode === "resize") return cornerPoint(box, grip.corner)
-  if (grip.mode === "endpoint") return endpointPoint({ box, points }, grip.endpoint) ?? box
-  return box
+  if (grip.mode === "label") {
+    const at = labelPoint(box.width, box.height, grip.start)
+    return { x: box.x + at.x, y: box.y + at.y }
+  }
+  return endpointPoint({ box, points }, grip.endpoint) ?? box
 }
 
 function editedShape(edit: Edit, pointer: Point, canvas: Size): Shape {
   const { box, points } = edit.origin
+  if (edit.mode === "label") return edit.origin
   if (edit.mode === "resize") {
     const resized = resizedBox(box, edit.corner, subtract(pointer, edit.grab), canvas)
     return { box: resized, points: scalePoints(points, box, resized) }
   }
-  if (edit.mode === "endpoint") return movedEndpoint(edit.origin, edit.endpoint, subtract(pointer, edit.grab), canvas)
-  return { box: movedBox(box, pointer, edit.grab, canvas), points }
+  return movedEndpoint(edit.origin, edit.endpoint, subtract(pointer, edit.grab), canvas)
+}
+
+type ShapeChange = Extract<ElementChange, { event: "commit_shape" }>
+
+function looseEnds(rect: Element, movedIds: ReadonlySet<string>): [BindingEnd, Binding][] {
+  const bindings = domBindings(rect)
+  return BINDING_ENDS.flatMap((end) => {
+    const binding = bindings[end]
+    return binding === undefined || movedIds.has(binding.target) ? [] : [[end, binding] as [BindingEnd, Binding]]
+  })
+}
+
+function endsBind(rect: SVGElement): boolean {
+  const kind = rect.dataset.kind
+  return isElementKind(kind) && bindsEnds(kind)
+}
+
+function movedChange({ rect, elementId, committed }: Member, shape: Shape, movedIds: ReadonlySet<string>): Change<ElementChange> {
+  const loose = looseEnds(rect, movedIds)
+  if (loose.length === 0) {
+    return { id: elementId, before: { event: "commit", x: committed.box.x, y: committed.box.y }, after: { event: "commit", x: shape.box.x, y: shape.box.y } }
+  }
+  return {
+    id: elementId,
+    before: { event: "commit_shape", box: committed.box, points: committed.points, bindings: Object.fromEntries(loose) },
+    after: { event: "commit_shape", box: shape.box, points: shape.points, bindings: Object.fromEntries(loose.map(([end]) => [end, null])) },
+  }
 }
 
 const NOTHING = (): void => undefined
@@ -489,7 +538,6 @@ export class Canvas extends ViewHook {
   private cursorSender = new CursorSender()
   private cursorTimer: number | undefined
   private remoteCursors = new RemoteCursors()
-  private cursorSweep: number | undefined
   private cursorLayer!: CursorLayer
   private online = true
   private tool: ToolId = DEFAULT_TOOL
@@ -498,6 +546,7 @@ export class Canvas extends ViewHook {
   private pan: Pan | undefined
   private selected: Selection = EMPTY_SELECTION
   private selectOnArrival: Selection | undefined
+  private selectionChanges = 0
   private marquee: Marquee | undefined
   private marqueeLayer!: MarqueeLayer
   private lastPointer: Point | undefined
@@ -506,9 +555,16 @@ export class Canvas extends ViewHook {
   private selection!: SelectionOverlay
   private draws!: DrawLayer
   private observer: MutationObserver | undefined
-  private history: ElementHistory = new History<ElementSnapshot, ElementChange>()
+  private readonly mutations = new BoardMutations(this, {
+    canReplay: () => this.canReplay(),
+    historyChanged: () => {
+      this.syncHistoryButtons()
+    },
+    failed: (message) => {
+      this.flash(message)
+    },
+  })
   private historyStatusTimer: number | undefined
-  private queuedHistory: Direction[] = []
   private zoom = DEFAULT_ZOOM
   private svgObserver: MutationObserver | undefined
 
@@ -535,6 +591,7 @@ export class Canvas extends ViewHook {
     window.addEventListener("blur", this.releaseSpace)
     this.el.addEventListener("wheel", this.onWheel, { passive: false })
     this.el.addEventListener(ZOOM_EVENT, this.onZoomEvent)
+    this.el.addEventListener(JUMP_TO_VIEWER_EVENT, this.onJumpToViewer)
     this.el.addEventListener(SELECT_TOOL_EVENT, this.onSelectTool)
     this.el.addEventListener(SET_STYLE_EVENT, this.onSetStyle)
     this.el.addEventListener(HISTORY_EVENT, this.onHistoryEvent)
@@ -566,17 +623,11 @@ export class Canvas extends ViewHook {
     this.handleEvent("draw_end", (payload: unknown) => {
       if (isRecord(payload) && typeof payload.drag_id === "string") this.endRemoteDraw(payload.drag_id)
     })
-    this.handleEvent("cursor", (payload: unknown) => {
-      if (isRemoteCursor(payload)) this.applyRemoteCursor(payload)
+    this.handleEvent("cursors", (payload: unknown) => {
+      if (isRecord(payload) && Array.isArray(payload.cursors)) for (const cursor of payload.cursors as unknown[]) this.applyRemoteEntry(cursor)
     })
-    this.handleEvent("cursor_leave", (payload: unknown) => {
-      if (isRecord(payload) && typeof payload.viewer_id === "string" && typeof payload.seq === "number") {
-        this.removeRemoteCursor(payload.viewer_id, payload.seq)
-      }
-    })
-    this.handleEvent("created", (payload: unknown) => {
-      const created = isRecord(payload) ? recordedElement(payload.element) : undefined
-      if (created !== undefined) this.record({ type: "create", elements: [created] })
+    this.handleEvent("viewer_left", (payload: unknown) => {
+      if (isRecord(payload) && typeof payload.viewer_id === "string") this.forgetViewer(payload.viewer_id)
     })
     this.handleEvent("erased", (payload: unknown) => {
       if (isRecord(payload) && typeof payload.id === "string") this.onErased(payload.id)
@@ -599,6 +650,7 @@ export class Canvas extends ViewHook {
 
   override reconnected(): void {
     this.online = true
+    for (const viewerId of this.remoteCursors.clear()) this.cursorLayer.remove(viewerId)
   }
 
   override destroyed(): void {
@@ -612,7 +664,6 @@ export class Canvas extends ViewHook {
     for (const timer of this.staleTimers.values()) window.clearTimeout(timer)
     window.clearTimeout(this.historyStatusTimer)
     window.clearTimeout(this.cursorTimer)
-    window.clearTimeout(this.cursorSweep)
     document.removeEventListener("visibilitychange", this.onVisibilityChange)
   }
 
@@ -644,24 +695,33 @@ export class Canvas extends ViewHook {
     if (seq !== undefined && this.online) void pushClientEvent(this, "cursor_leave", { seq })
   }
 
+  private applyRemoteEntry(entry: unknown): void {
+    if (isRemoteCursor(entry)) {
+      this.applyRemoteCursor(entry)
+    } else if (isRecord(entry) && entry.left === true && typeof entry.viewer_id === "string" && typeof entry.seq === "number") {
+      this.removeRemoteCursor(entry.viewer_id, entry.seq)
+    }
+  }
+
   private applyRemoteCursor(cursor: RemoteCursor): void {
-    if (!this.remoteCursors.accept(cursor, performance.now())) return
-    this.cursorLayer.show(cursor)
-    this.scheduleCursorSweep()
+    if (this.remoteCursors.accept(cursor)) this.cursorLayer.show(cursor)
   }
 
   private removeRemoteCursor(viewerId: string, seq: number): void {
     if (this.remoteCursors.leave(viewerId, seq)) this.cursorLayer.remove(viewerId)
   }
 
-  private scheduleCursorSweep(): void {
-    window.clearTimeout(this.cursorSweep)
-    const due = this.remoteCursors.nextExpiry()
-    if (due === undefined) return
-    this.cursorSweep = window.setTimeout(() => {
-      for (const viewerId of this.remoteCursors.expire(performance.now())) this.cursorLayer.remove(viewerId)
-      this.scheduleCursorSweep()
-    }, Math.max(0, due - performance.now()))
+  private forgetViewer(viewerId: string): void {
+    if (this.remoteCursors.forget(viewerId)) this.cursorLayer.remove(viewerId)
+  }
+
+  private onJumpToViewer = (event: Event): void => {
+    if (!(event instanceof CustomEvent) || !isRecord(event.detail) || typeof event.detail.viewer_id !== "string") return
+    const cursor = this.remoteCursors.find(event.detail.viewer_id)
+    if (cursor === undefined) return
+    const scroll = centeredOn(cursor, this.canvasSize(), this.zoom, this.viewportSize())
+    this.el.scrollTo({ left: scroll.x, top: scroll.y, behavior: "smooth" })
+    this.cursorLayer.highlight(cursor.viewer_id, FOUND_CURSOR_CLASS)
   }
 
   private onPointerDown = (event: PointerEvent): void => {
@@ -681,7 +741,7 @@ export class Canvas extends ViewHook {
       tool: this.tool,
       spaceHeld: this.spaceHeld,
       onElement: rect !== null,
-      onHandle: isCorner(handle) || isEndpoint(handle),
+      onHandle: isHandle(handle),
       altKey: event.altKey,
       shiftKey: event.shiftKey,
     })
@@ -714,11 +774,29 @@ export class Canvas extends ViewHook {
       resize: () => {
         if (isCorner(handle)) this.editSelected(event, { mode: "resize", corner: handle })
         if (isEndpoint(handle)) this.editSelected(event, { mode: "endpoint", endpoint: handle })
+        if (handle === "label") this.editSelectedLabel(event)
       },
       zoom: NOTHING,
       none: NOTHING,
     }
     handlers[action]()
+  }
+
+  private editSelectedLabel(event: PointerEvent): void {
+    const rect = this.onlySelected()
+    if (rect !== null) this.startEdit(event, rect, { mode: "label", start: labelOf(rect) })
+  }
+
+  private onlySelected(): SVGElement | null {
+    const [only] = this.selected
+    return only === undefined || this.selected.length !== 1 ? null : this.elementFor(only)
+  }
+
+  private editSelectedText(event: KeyboardEvent): void {
+    const rect = this.onlySelected()
+    if (rect === null || !isTextKind(rect.dataset.kind) || this.gesture !== undefined || this.textEditor !== undefined) return
+    event.preventDefault()
+    this.editText(rect)
   }
 
   private editSelected(event: PointerEvent, grip: Grip): void {
@@ -735,16 +813,9 @@ export class Canvas extends ViewHook {
   }
 
   private startMove(event: PointerEvent, rect: SVGElement): void {
-    const elementId = rect.dataset.element
-    if (elementId !== undefined && this.selected.length > 1 && this.selected.includes(elementId)) {
-      this.startGroupMove(event, elementId)
-    } else {
-      this.startEdit(event, rect, { mode: "move" })
-    }
-  }
-
-  private startGroupMove(event: PointerEvent, pressedId: string): void {
-    if (!this.online) return
+    const pressedId = rect.dataset.element
+    if (!this.online || pressedId === undefined) return
+    if (!this.selected.includes(pressedId)) this.select([pressedId])
     event.preventDefault()
     this.el.setPointerCapture(event.pointerId)
     const members = this.selected.flatMap((elementId): Member[] => {
@@ -756,7 +827,7 @@ export class Canvas extends ViewHook {
       return [{ rect, elementId, baseVersion: integerAttribute(rect, "data-version"), origin, committed: committedShape(rect) }]
     })
     this.gesture = {
-      mode: "group",
+      mode: "move",
       pressedId,
       members,
       grab: this.canvasPoint(event),
@@ -836,6 +907,7 @@ export class Canvas extends ViewHook {
       origin: shape,
       committed,
       shape,
+      label: labelOf(rect),
       seq: 0,
       lastSentAt: -Infinity,
       previewTimer: undefined,
@@ -915,69 +987,9 @@ export class Canvas extends ViewHook {
     this.endErase(erase)
     if (erase.pending.size === 0) return
     const elementIds = [...erase.pending]
-    void this.eraseAndRecord(elementIds).finally(() => {
+    void this.mutations.erase(elementIds).finally(() => {
       this.unfade(elementIds)
     })
-  }
-
-  private async eraseAndRecord(elementIds: readonly string[]): Promise<void> {
-    const erased = await this.pushErase(elementIds)
-    if (erased.length > 0) this.record({ type: "erase", elements: erased })
-  }
-
-  private async pushErase(elementIds: readonly string[]): Promise<Recorded<ElementSnapshot>[]> {
-    const reply: unknown = await pushClientEvent(this, "erase", { element_ids: elementIds })
-    return isRecord(reply) ? recordedElements(reply.erased) : []
-  }
-
-  private async pushCreate(snapshot: ElementSnapshot, dragId: string): Promise<Recorded<ElementSnapshot> | undefined> {
-    const reply: unknown = await pushClientEvent(this, "create_element", createPayload(snapshot, dragId))
-    return isRecord(reply) ? recordedElement(reply.element) : undefined
-  }
-
-  private async pushChange(elementId: string, change: ElementChange, dragId: string): Promise<boolean> {
-    const reply = await this.pushElementChange(elementId, change, dragId)
-    return isOk(reply)
-  }
-
-  private pushElementChange(elementId: string, change: ElementChange, dragId: string): Promise<unknown> {
-    if (change.event === "commit") return pushClientEvent(this, "commit", positionPayload(elementId, change, dragId))
-    if (change.event === "commit_shape") return pushClientEvent(this, "commit_shape", shapePayload(elementId, change, dragId))
-    return pushClientEvent(this, "commit_style", stylePayload(elementId, change))
-  }
-
-  private async commitAndRecord(elementId: string, before: ElementChange, after: ElementChange, dragId: string, coalesce?: string): Promise<void> {
-    await this.commitGroupAndRecord([{ id: elementId, before, after }], dragId, coalesce)
-  }
-
-  private async commitGroupAndRecord(changes: readonly Change<ElementChange>[], dragId: string, coalesce?: string): Promise<Change<ElementChange>[]> {
-    const results = await Promise.all(changes.map(async (change) => ({ change, ok: await this.pushChange(change.id, change.after, dragId) })))
-    const committed = results.flatMap(({ change, ok }) => (ok ? [change] : []))
-    if (committed.length > 0) {
-      const entry: Entry<ElementSnapshot, ElementChange> =
-        coalesce === undefined ? { type: "commit", changes: committed } : { type: "commit", changes: committed, coalesce }
-      this.record(entry)
-    }
-    return results.flatMap(({ change, ok }) => (ok ? [] : [change]))
-  }
-
-  private async createAndRecord(snapshot: ElementSnapshot, dragId: string): Promise<string | undefined> {
-    const created = await this.pushCreate(snapshot, dragId)
-    if (created !== undefined) this.record({ type: "create", elements: [created] })
-    return created?.id
-  }
-
-  private async createGroup(snapshots: readonly ElementSnapshot[]): Promise<void> {
-    const results = await Promise.all(snapshots.map((snapshot) => this.pushCreate(snapshot, crypto.randomUUID())))
-    const created = results.flatMap((element) => element ?? [])
-    if (created.length === 0) return
-    this.record({ type: "create", elements: created })
-    this.selectWhenPresent(created.map(({ id }) => id))
-  }
-
-  private record(entry: Entry<ElementSnapshot, ElementChange>): void {
-    this.history.record(entry, performance.now())
-    this.syncHistoryButtons()
   }
 
   private onHistoryEvent = (event: Event): void => {
@@ -986,53 +998,29 @@ export class Canvas extends ViewHook {
     }
   }
 
+  private canReplay(): boolean {
+    return this.online && this.gesture === undefined && this.erase === undefined && this.textEditor === undefined
+  }
+
   private runHistory(direction: Direction): void {
-    if (!this.online || this.gesture !== undefined || this.erase !== undefined || this.textEditor !== undefined) return
-    if (this.history.busy) {
-      this.queuedHistory.push(direction)
-      return
-    }
-    const step = direction === "undo" ? this.history.undo() : this.history.redo()
-    if (step.status === "dropped") this.flash(`Can't ${direction}: erased by someone else`)
-    if (step.status === "replay") void this.replay(step.direction, step.replay)
-    this.syncHistoryButtons()
+    if (this.canReplay()) this.mutations.run(direction)
   }
 
-  private async replay(direction: Direction, replay: Replay<ElementSnapshot, ElementChange>): Promise<void> {
-    const created = await this.runReplay(replay).catch(() => undefined)
-    if (created === undefined) {
-      this.history.failed()
-      this.flash(`Couldn't ${direction}`)
-    } else {
-      this.history.replayed(created)
-    }
-    this.syncHistoryButtons()
-    const next = this.queuedHistory.shift()
-    if (next !== undefined) this.runHistory(next)
+  private async commitOne(elementId: string, before: ElementChange, after: ElementChange, dragId: string): Promise<void> {
+    await this.mutations.commit([{ id: elementId, before, after }], dragId)
   }
 
-  private async runReplay(replay: Replay<ElementSnapshot, ElementChange>): Promise<Map<string, string> | undefined> {
-    if (replay.type === "commit") {
-      const dragId = crypto.randomUUID()
-      const results = await Promise.all(replay.changes.map(({ id, change }) => this.pushChange(id, change, dragId)))
-      return results.some(Boolean) ? new Map() : undefined
-    }
-    if (replay.type === "erase") {
-      return (await this.pushErase(replay.ids)).length > 0 ? new Map() : undefined
-    }
-    const created = await Promise.all(
-      replay.elements.map(async ({ id, snapshot }) => [id, await this.pushCreate(snapshot, crypto.randomUUID())] as const),
-    )
-    const ids = new Map(created.flatMap(([id, element]) => (element === undefined ? [] : [[id, element.id] as const])))
-    return ids.size === 0 ? undefined : ids
+  private async createGroup(snapshots: readonly ElementSnapshot[]): Promise<void> {
+    const created = await this.mutations.createMany(snapshots)
+    if (created.length > 0) this.selectWhenPresent(created)
   }
 
   private syncHistoryButtons(): void {
-    const enabled = { undo: this.history.canUndo, redo: this.history.canRedo }
+    const enabled = { undo: this.mutations.canUndo, redo: this.mutations.canRedo }
     for (const button of document.querySelectorAll<HTMLElement>("[data-history-action]")) {
       const action = button.dataset.historyAction
       if (!isHistoryAction(action)) continue
-      if (enabled[action] && !this.history.busy) {
+      if (enabled[action] && !this.mutations.busy) {
         this.js().removeAttribute(button, "disabled")
       } else {
         this.js().setAttribute(button, "disabled", "")
@@ -1068,7 +1056,7 @@ export class Canvas extends ViewHook {
   }
 
   private onErased(elementId: string): void {
-    this.history.noteErased(elementId)
+    this.mutations.noteErased(elementId)
     this.remotePreviews.erase(elementId)
     this.clearStaleTimer(elementId)
     this.erase?.pending.delete(elementId)
@@ -1096,8 +1084,8 @@ export class Canvas extends ViewHook {
       this.updateDraw(gesture, pointer)
     } else if (gesture.mode === "copy") {
       this.updateCopy(gesture, pointer)
-    } else if (gesture.mode === "group") {
-      this.updateGroup(gesture, pointer)
+    } else if (gesture.mode === "move") {
+      this.updateMove(gesture, pointer)
     } else {
       this.updateEdit(gesture, pointer)
     }
@@ -1112,25 +1100,32 @@ export class Canvas extends ViewHook {
     })
   }
 
-  private updateGroup(group: GroupDrag, pointer: Point): void {
+  private updateMove(move: Move, pointer: Point): void {
     const moved = movedGroup(
-      group.members.map(({ origin }) => origin),
-      subtract(pointer, group.grab),
+      move.members.map(({ origin }) => origin),
+      subtract(pointer, move.grab),
       this.canvasSize(),
     )
-    group.shapes = moved.shapes
-    group.members.forEach(({ rect }, index) => {
+    move.shapes = moved.shapes
+    move.members.forEach(({ rect }, index) => {
       const shape = moved.shapes[index]
-      if (shape !== undefined) this.showShape(rect, shape)
+      if (shape !== undefined) this.showElement(rect, shape)
     })
-    this.schedulePreview(group, () => {
-      this.sendPreview(group)
+    this.schedulePreview(move, () => {
+      this.sendPreview(move)
     })
   }
 
   private updateEdit(edit: Edit, pointer: Point): void {
+    if (edit.mode === "label") {
+      edit.label = anchorFor(subtract(pointer, edit.grab), edit.origin.box)
+      setLiveLabel(edit.rect, edit.label)
+      this.showElement(edit.rect, edit.shape)
+      return
+    }
     edit.shape = editedShape(edit, pointer, this.canvasSize())
-    this.showShape(edit.rect, edit.shape)
+    this.showElement(edit.rect, edit.shape)
+    if (edit.mode === "endpoint" && endsBind(edit.rect)) this.showBindingTarget(pointer, edit.elementId)
     this.schedulePreview(edit, () => {
       this.sendPreview(edit)
     })
@@ -1146,6 +1141,7 @@ export class Canvas extends ViewHook {
       draw.shape = this.drawnShape(draw.kind, draw.start, pointer)
     }
     this.showShape(this.draws.shape(draw.dragId, draw.kind, draw.seed, draw.style), draw.shape)
+    if (bindsEnds(draw.kind)) this.showBindingTarget(pointer, draw.dragId)
     this.schedulePreview(draw, () => {
       this.sendPreview(draw)
     })
@@ -1167,8 +1163,8 @@ export class Canvas extends ViewHook {
       this.finishDraw(gesture)
     } else if (gesture.mode === "copy") {
       this.finishCopy(gesture)
-    } else if (gesture.mode === "group") {
-      void this.finishGroup(gesture)
+    } else if (gesture.mode === "move") {
+      void this.finishMove(gesture)
     } else {
       this.finishEdit(gesture)
     }
@@ -1181,7 +1177,7 @@ export class Canvas extends ViewHook {
       return
     }
     const snapshot = { ...copy.source, ...copy.shape.box, points: copy.shape.points }
-    void this.createAndRecord(snapshot, copy.dragId)
+    void this.mutations.create(snapshot, copy.dragId)
       .then((id) => {
         if (id !== undefined) this.selectWhenPresent([id])
       })
@@ -1190,43 +1186,61 @@ export class Canvas extends ViewHook {
       })
   }
 
-  private async finishGroup(group: GroupDrag): Promise<void> {
-    const moved = group.members.flatMap((member, index) => {
-      const shape = group.shapes[index]
-      return shape === undefined || sameShape(shape, member.origin) ? [] : [{ member, box: shape.box }]
+  private async finishMove(move: Move): Promise<void> {
+    const moved = move.members.flatMap((member, index) => {
+      const shape = move.shapes[index]
+      return shape === undefined || sameShape(shape, member.origin) ? [] : [{ member, shape }]
     })
     if (moved.length === 0) {
-      for (const { elementId } of group.members) this.revert(elementId)
-      if (group.seq > 0) this.pushGroupCancel(group)
-      this.select([group.pressedId])
+      for (const { elementId } of move.members) this.revert(elementId)
+      if (move.seq > 0) this.pushMoveCancel(move)
+      this.select([move.pressedId])
       return
     }
-    const changes = moved.map(({ member: { elementId, committed }, box }): Change<ElementChange> => ({
-      id: elementId,
-      before: { event: "commit", x: committed.box.x, y: committed.box.y },
-      after: { event: "commit", x: box.x, y: box.y },
-    }))
-    const failed = await this.commitGroupAndRecord(changes, group.dragId)
+    const movedIds = new Set(move.members.map(({ elementId }) => elementId))
+    const changes = moved.map(({ member, shape }) => movedChange(member, shape, movedIds))
+    const failed = await this.mutations.commit(changes, move.dragId)
     for (const { id } of failed) this.revert(id)
   }
 
-  private pushGroupCancel(group: GroupDrag): void {
-    void pushClientEvent(this, "group_cancel", { drag_id: group.dragId, element_ids: group.members.map(({ elementId }) => elementId) })
+  private pushMoveCancel(move: Move): void {
+    void pushClientEvent(this, "group_cancel", { drag_id: move.dragId, element_ids: move.members.map(({ elementId }) => elementId) })
   }
 
   private finishEdit(edit: Edit): void {
+    if (edit.mode === "label") {
+      this.finishLabel(edit)
+      return
+    }
     if (sameShape(edit.shape, edit.origin)) {
       this.revert(edit.elementId)
+      if (edit.seq > 0) void pushClientEvent(this, "drag_cancel", { element_id: edit.elementId, drag_id: edit.dragId })
       return
     }
     const { committed, shape } = edit
-    if (edit.mode === "move") {
-      const before: ElementChange = { event: "commit", x: committed.box.x, y: committed.box.y }
-      void this.commitAndRecord(edit.elementId, before, { event: "commit", x: shape.box.x, y: shape.box.y }, edit.dragId)
-    } else {
-      const before: ElementChange = { event: "commit_shape", box: committed.box, points: committed.points }
-      void this.commitAndRecord(edit.elementId, before, { event: "commit_shape", box: shape.box, points: shape.points }, edit.dragId)
+    const [before, after] = this.rebound(edit, { event: "commit_shape", box: committed.box, points: committed.points }, { event: "commit_shape", box: shape.box, points: shape.points })
+    void this.commitOne(edit.elementId, before, after, edit.dragId)
+  }
+
+  private finishLabel(edit: Edit & { mode: "label" }): void {
+    const { start, label, committed } = edit
+    if (label.x === start.x && label.y === start.y) {
+      this.revert(edit.elementId)
+      return
     }
+    const shape = { event: "commit_shape" as const, box: committed.box, points: committed.points }
+    void this.commitOne(edit.elementId, { ...shape, label: start }, { ...shape, label }, edit.dragId)
+  }
+
+  private rebound(edit: Edit, before: ShapeChange, after: ShapeChange): [ShapeChange, ShapeChange] {
+    if (edit.mode !== "endpoint" || !endsBind(edit.rect)) return [before, after]
+    const end: BindingEnd = edit.endpoint
+    const point = endpointPoint(edit.shape, end)
+    const next = point === undefined ? undefined : this.bindingAt(point, edit.elementId)
+    return [
+      { ...before, bindings: { [end]: domBindings(edit.rect)[end] ?? null } },
+      { ...after, bindings: { [end]: next ?? null } },
+    ]
   }
 
   private finishDraw(draw: Draw): void {
@@ -1234,13 +1248,20 @@ export class Canvas extends ViewHook {
     const { box, points } = draw.dragged
       ? draw.shape
       : { box: clickBox(draw.start, defaultSize(draw.kind), this.canvasSize()), points: [] }
-    if (isTextKind(draw.kind)) {
+    if (isTextKind(draw.kind) && !isLabelKind(draw.kind)) {
       this.openDrawnText(draw, draw.kind, box)
       return
     }
-    void this.createAndRecord({ kind: draw.kind, ...box, points, text: "", seed: draw.seed, style: draw.style }, draw.dragId).finally(() => {
-      this.draws.remove(draw.dragId)
-    })
+    const selectionAtRelease = this.selectionChanges
+    const bindings = bindsEnds(draw.kind) ? this.bindingsAt({ box, points }, draw.dragId) : {}
+    void this.mutations.create({ kind: draw.kind, ...box, points, text: "", seed: draw.seed, style: draw.style, bindings }, draw.dragId)
+      .then((id) => {
+        const untouched = this.selectionChanges === selectionAtRelease
+        if (id !== undefined && untouched && selectsWhenDrawn(draw.kind)) this.selectWhenPresent([id])
+      })
+      .finally(() => {
+        this.draws.remove(draw.dragId)
+      })
   }
 
   private onPointerCancel = (event: PointerEvent): void => {
@@ -1252,8 +1273,8 @@ export class Canvas extends ViewHook {
 
   private cancelGesture(gesture: Gesture): void {
     this.abandonGesture(gesture)
-    if (gesture.mode === "group") {
-      this.pushGroupCancel(gesture)
+    if (gesture.mode === "move") {
+      this.pushMoveCancel(gesture)
     } else if (isEdit(gesture)) {
       void pushClientEvent(this, "drag_cancel", { element_id: gesture.elementId, drag_id: gesture.dragId })
     } else {
@@ -1290,7 +1311,12 @@ export class Canvas extends ViewHook {
       this.setSpaceHeld(true)
       return
     }
+    this.runKeyActions(event, input)
+  }
+
+  private runKeyActions(event: KeyboardEvent, input: KeyInput): void {
     if (togglesHelp(input)) this.toggleHelp()
+    if (editsText(input)) this.editSelectedText(event)
     if (deletesSelection(input)) this.eraseSelected(event)
     if (escapes(input)) this.escape()
     this.useTool(nextTool(this.tool, input))
@@ -1328,7 +1354,7 @@ export class Canvas extends ViewHook {
     }
     if (cutIds.length === 0) return
     this.select(EMPTY_SELECTION)
-    await this.eraseAndRecord(cutIds)
+    await this.mutations.erase(cutIds)
   }
 
   private async paste(): Promise<void> {
@@ -1386,7 +1412,7 @@ export class Canvas extends ViewHook {
     if (elementIds.length === 0 || this.gesture !== undefined || this.textEditor !== undefined || !this.online) return
     event.preventDefault()
     this.select(EMPTY_SELECTION)
-    void this.eraseAndRecord(elementIds)
+    void this.mutations.erase(elementIds)
   }
 
   private onKeyUp = (event: KeyboardEvent): void => {
@@ -1421,7 +1447,7 @@ export class Canvas extends ViewHook {
     if (targets.length === 0) return
     const change = (token: string): ElementChange => ({ event: "commit_style", property, value: token })
     const changes = targets.map(({ id, before }) => ({ id, before: change(before), after: change(value) }))
-    void this.commitGroupAndRecord(changes, crypto.randomUUID(), property)
+    void this.mutations.commit(changes, crypto.randomUUID(), property)
   }
 
   private selectedStyles(): (Styled & { id: string })[] {
@@ -1446,9 +1472,12 @@ export class Canvas extends ViewHook {
   }
 
   private useTool(tool: ToolId): void {
-    if (tool === this.tool) return
-    this.tool = tool
     if (!keepsSelection(tool)) this.select(EMPTY_SELECTION)
+    if (tool === this.tool) {
+      this.syncStylePanel()
+      return
+    }
+    this.tool = tool
     this.syncStylePanel()
     this.js().setAttribute(this.el, "data-tool", tool)
     for (const button of document.querySelectorAll<HTMLElement>("[data-tool-button]")) {
@@ -1493,6 +1522,7 @@ export class Canvas extends ViewHook {
   }
 
   private select(elementIds: Selection): void {
+    this.selectionChanges += 1
     this.selected = elementIds
     this.selectOnArrival = undefined
     this.syncSelection()
@@ -1512,12 +1542,13 @@ export class Canvas extends ViewHook {
     const rects = this.selected.flatMap((id) => this.elementFor(id) ?? [])
     this.selected = rects.flatMap((rect) => rect.dataset.element ?? [])
     const [only] = rects
-    if (only === undefined) {
+    const published = selectionAttribute(this.selected)
+    if (only === undefined || published === undefined) {
       this.selection.hide()
       this.js().removeAttribute(this.el, SELECTED_ATTRIBUTE)
       this.js().removeAttribute(this.el, SELECTED_COUNT_ATTRIBUTE)
     } else {
-      this.js().setAttribute(this.el, SELECTED_ATTRIBUTE, this.selected.join(" "))
+      this.js().setAttribute(this.el, SELECTED_ATTRIBUTE, published)
       this.js().setAttribute(this.el, SELECTED_COUNT_ATTRIBUTE, String(rects.length))
       this.showSelection(only, rects)
     }
@@ -1529,7 +1560,7 @@ export class Canvas extends ViewHook {
       this.selection.showGroup(rects.map(renderedBox))
     } else {
       const { box, points } = renderedShape(only)
-      this.selection.show(box, points, selectionHandles(only.dataset.kind))
+      this.selection.show(box, points, selectionHandles(only.dataset.kind), labelBox(only, box))
     }
   }
 
@@ -1542,6 +1573,7 @@ export class Canvas extends ViewHook {
 
   private endGesture(gesture: Gesture): void {
     this.gesture = undefined
+    this.showBindingTarget(undefined, gesture.dragId)
     window.clearTimeout(gesture.previewTimer)
     for (const rect of claimedRects(gesture)) releaseElement(rect)
     if (this.el.hasPointerCapture(gesture.pointerId)) this.el.releasePointerCapture(gesture.pointerId)
@@ -1570,7 +1602,7 @@ export class Canvas extends ViewHook {
         ...gesture.shape.box,
         points: gesture.shape.points,
       })
-    } else if (gesture.mode === "group") {
+    } else if (gesture.mode === "move") {
       const members = gesture.members.flatMap(({ rect, elementId, baseVersion }, index) => {
         const shape = gesture.shapes[index]
         return shape === undefined || !rect.isConnected ? [] : [{ elementId, baseVersion, shape }]
@@ -1608,7 +1640,7 @@ export class Canvas extends ViewHook {
     this.restartStaleTimer(preview.element_id, () => {
       this.cancelRemoteDrag(preview)
     })
-    this.showShape(rect, { box: preview, points: preview.points }, preview.text)
+    this.showElement(rect, { box: preview, points: preview.points }, preview.text)
   }
 
   private applyRemoteGroup(group: GroupPreview): void {
@@ -1623,7 +1655,7 @@ export class Canvas extends ViewHook {
       this.restartStaleTimer(entry.element_id, () => {
         this.cancelRemoteDrag(ref)
       })
-      this.showShape(rect, { box: entry, points: entry.points })
+      this.showElement(rect, { box: entry, points: entry.points })
     }
   }
 
@@ -1669,7 +1701,9 @@ export class Canvas extends ViewHook {
     if (this.isEditing(elementId)) return
     const rect = this.elementFor(elementId)
     if (rect === null) return
-    this.showShape(rect, committedShape(rect), rect.dataset.text ?? "")
+    rect.removeAttribute(LIVE_LABEL_X)
+    rect.removeAttribute(LIVE_LABEL_Y)
+    this.showElement(rect, committedShape(rect), rect.dataset.text ?? "")
   }
 
   private isEditing(elementId: string): boolean {
@@ -1757,7 +1791,7 @@ export class Canvas extends ViewHook {
       layout: this.textLayout(),
       maxLength: integerAttribute(this.el, "data-max-text-length"),
       canvas: this.canvasSize(),
-      note: frame === undefined ? undefined : { frame, padding: this.textLayout().notePadding },
+      note: frame === undefined ? undefined : { frame, padding: this.textLayout().notePadding, centered: isLabelKind(target.kind) },
       onInput: (typed, box) => {
         session.text = typed
         session.box = box
@@ -1804,9 +1838,9 @@ export class Canvas extends ViewHook {
       this.revert(target.elementId)
       if (sent) void pushClientEvent(this, "drag_cancel", ref)
     } else {
-      this.showShape(target.element, { box, points: [] }, text)
+      this.showElement(target.element, { box, points: [] }, text)
       const before: ElementChange = { event: "commit_shape", box: target.committed, points: [], text: target.text }
-      void this.commitAndRecord(target.elementId, before, { event: "commit_shape", box, points: [], text }, ref.drag_id)
+      void this.commitOne(target.elementId, before, { event: "commit_shape", box, points: [], text }, ref.drag_id)
     }
     this.select([target.elementId])
   }
@@ -1818,7 +1852,7 @@ export class Canvas extends ViewHook {
       if (sent) void pushClientEvent(this, "draw_cancel", { drag_id: dragId })
       return
     }
-    void this.createAndRecord({ kind, ...box, points: [], text, seed, style }, dragId).finally(() => {
+    void this.mutations.create({ kind, ...box, points: [], text, seed, style }, dragId).finally(() => {
       this.draws.remove(dragId)
     })
   }
@@ -1858,6 +1892,53 @@ export class Canvas extends ViewHook {
 
   private showShape(element: Element, { box, points }: Shape, text?: string): void {
     setShape(element, box, points, text)
+  }
+
+  private showElement(element: Element, shape: Shape, text?: string): void {
+    this.showShape(element, shape, text)
+    const id = element.getAttribute("data-element")
+    if (id !== null) this.followBindings(id)
+  }
+
+  private followBindings(targetId: string): void {
+    const selector = BINDING_ENDS.map((end) => `#elements > [data-${end}-target="${CSS.escape(targetId)}"]`).join(", ")
+    for (const arrow of this.el.querySelectorAll<SVGElement>(selector)) {
+      const arrowId = arrow.dataset.element
+      if (arrowId === undefined || this.isEditing(arrowId)) continue
+      this.showShape(arrow, resolvedShape(renderedShape(arrow), domBindings(arrow), (id) => this.liveBox(id), this.canvasSize()))
+    }
+  }
+
+  private liveBox(elementId: string): Box | undefined {
+    const rect = this.elementFor(elementId)
+    return rect === null ? undefined : renderedBox(rect)
+  }
+
+  private bindingAt(point: Point, except: string): Binding | undefined {
+    const candidates = [...this.el.querySelectorAll<SVGElement>("#elements > [data-element]")].flatMap((rect): Candidate[] => {
+      const { kind, element: id } = rect.dataset
+      return id !== undefined && id !== except && isElementKind(kind) && bindsTo(kind) ? [{ id, box: renderedBox(rect) }] : []
+    })
+    return bindingFor(candidates, point, BINDING_MARGIN / this.zoom)
+  }
+
+  private showBindingTarget(point: Point | undefined, except: string): void {
+    const target = point === undefined ? undefined : this.bindingAt(point, except)?.target
+    for (const rect of this.el.querySelectorAll("#elements > [data-binding-target]")) {
+      if (rect.getAttribute("data-element") !== target) rect.removeAttribute("data-binding-target")
+    }
+    if (target !== undefined) this.elementFor(target)?.setAttribute("data-binding-target", "")
+  }
+
+  private bindingsAt(shape: Shape, except: string): Bindings {
+    const ends = absolutePoints(shape)
+    return bindingsFrom(
+      BINDING_ENDS.flatMap((end, index) => {
+        const point = ends[index]
+        const binding = point === undefined ? undefined : this.bindingAt(point, except)
+        return binding === undefined ? [] : [[end, binding] as const]
+      }),
+    )
   }
 
   private canvasPoint(event: PointerEvent): Point {

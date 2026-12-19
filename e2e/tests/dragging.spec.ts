@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs"
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test"
+import { addRectangle } from "./support/canvas"
 import { newContext } from "./support/contexts"
 
 const recordingDir = process.env.E2E_RECORD_DIR
@@ -41,7 +42,7 @@ async function openSharedBoard(
   await expect(pageA.locator(connected)).toBeVisible()
   await expect(pageB.locator(connected)).toBeVisible()
 
-  await pageA.locator("#add-rectangle").click()
+  await addRectangle(pageA)
   await expect(pageA.locator(rectangle)).toHaveAttribute("x", origin.x)
   await expect(pageB.locator(rectangle)).toHaveAttribute("x", origin.x)
   return { pageA, pageB, contextA, contextB }
@@ -111,6 +112,26 @@ test("a cancelled drag reverts in both browsers and never commits", async ({ bro
     await pageA.mouse.up()
 
     await pageB.reload()
+    await expectPosition(pageB, origin.x, origin.y, "0")
+  } finally {
+    await closeSession(session)
+  }
+})
+
+test("a drag released where it started reverts the other browser at once, without waiting for the stale timer", async ({
+  browser,
+}) => {
+  const session = await openSharedBoard(browser, "drag-back", (page) => page.clock.install())
+  const { pageA, pageB } = session
+  try {
+    await pageB.clock.pauseAt(Date.now() + 1000)
+    const start = await grabRectangle(pageA)
+    await pageA.mouse.move(start.x + 200, start.y, { steps: 20 })
+    await expect(pageB.locator(rectangle)).toHaveAttribute("x", "300")
+
+    await pageA.mouse.move(start.x, start.y, { steps: 20 })
+    await pageA.mouse.up()
+    await expectPosition(pageA, origin.x, origin.y, "0")
     await expectPosition(pageB, origin.x, origin.y, "0")
   } finally {
     await closeSession(session)

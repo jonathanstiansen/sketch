@@ -44,8 +44,8 @@ defmodule SketchWeb.Elements do
   @doc """
   One element: a wrapper translated to the element's box, with the kind's children inside it.
   `data-x`, `data-y`, `data-width`, `data-height` and `data-points` are the committed shape;
-  `data-seed` is the seed of its hand-drawn strokes (ADR 0005), and `data-stroke-color`,
-  `data-fill-color`, `data-stroke-width` and `data-stroke-style` its style tokens (ADR 0006). `x`, `y`, `width`, `height` and
+  `data-seed` is the seed of its hand-drawn strokes (ADR 0005), and one `data-<property>` per
+  property of `Sketch.Canvas.style_properties/0` its style tokens (ADR 0006). `x`, `y`, `width`, `height` and
   `live-points` are the shape on screen, which the canvas hook changes while an element is
   dragged or previewed. The live shape stays outside `data-*`
   because LiveView still merges `data-*` attributes into an element a gesture has claimed.
@@ -53,7 +53,8 @@ defmodule SketchWeb.Elements do
   def element(assigns) do
     assigns =
       assign(assigns,
-        children: render_children(assigns.element.kind, local_shape(assigns.element))
+        children: render_children(assigns.element.kind, local_shape(assigns.element)),
+        label: label(assigns.element)
       )
 
     ~H"""
@@ -68,16 +69,18 @@ defmodule SketchWeb.Elements do
       data-points={points_attribute(@element.points)}
       data-text={text_attribute(@element.text)}
       data-seed={@element.seed}
-      data-stroke-color={@element.stroke_color}
-      data-fill-color={@element.fill_color}
-      data-stroke-width={@element.stroke_width}
-      data-stroke-style={@element.stroke_style}
+      {style_attributes(@element)}
+      {binding_attributes(@element)}
       data-version={@element.version}
       x={@element.x}
       y={@element.y}
       width={@element.width}
       height={@element.height}
       live-points={points_attribute(@element.points)}
+      data-label-x={@label.x}
+      data-label-y={@label.y}
+      label-x={@label.x}
+      label-y={@label.y}
       transform={"translate(#{@element.x} #{@element.y})"}
       class="cursor-grab touch-none"
     >
@@ -115,12 +118,38 @@ defmodule SketchWeb.Elements do
       points: element.points,
       text: element.text,
       seed: element.seed,
-      style: Map.new(Sketch.Canvas.style_properties(), &{&1, Map.fetch!(element, &1)})
+      style: Map.new(Sketch.Canvas.style_properties(), &{&1, Map.fetch!(element, &1)}),
+      label: label(element)
     }
   end
 
+  defp label(%{label_x: x, label_y: y}), do: %{x: x, y: y}
+  defp label(_element), do: Sketch.Canvas.label_default()
+
   defp points_attribute([]), do: nil
   defp points_attribute(points), do: Enum.map_join(points, " ", &"#{&1.x},#{&1.y}")
+
+  defp style_attributes(element) do
+    Enum.map(Sketch.Canvas.style_properties(), fn property ->
+      {"data-#{String.replace(Atom.to_string(property), "_", "-")}",
+       Map.fetch!(element, property)}
+    end)
+  end
+
+  defp binding_attributes(element) do
+    Enum.flat_map(Sketch.Canvas.binding_ends(), fn end_name ->
+      %{target: target, anchor_x: anchor_x, anchor_y: anchor_y} =
+        Sketch.Canvas.binding_fields(end_name)
+
+      case element do
+        %{^target => id, ^anchor_x => x, ^anchor_y => y} when is_binary(id) ->
+          [{"data-#{end_name}-target", id}, {"data-#{end_name}-anchor", "#{x},#{y}"}]
+
+        _unbound ->
+          []
+      end
+    end)
+  end
 
   defp text_attribute(""), do: nil
   defp text_attribute(text), do: text

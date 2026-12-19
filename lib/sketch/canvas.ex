@@ -53,6 +53,9 @@ defmodule Sketch.Canvas do
 
   defdelegate style_defaults, to: Sketch.Canvas.Style, as: :defaults
 
+  @doc "The style token a client's value names for a property, or `:error`."
+  defdelegate style_token(property, value), to: Sketch.Canvas.Style, as: :cast_token
+
   defdelegate style_label(name), to: Sketch.Canvas.Style, as: :label
 
   defdelegate style_stroke_px(width), to: Sketch.Canvas.Style, as: :stroke_px
@@ -61,7 +64,61 @@ defmodule Sketch.Canvas do
 
   defdelegate style_dash_array(style, width), to: Sketch.Canvas.Style, as: :dash_array
 
+  @doc "The roughness of a sloppiness level, in percent of the artist's jitter."
+  defdelegate style_roughness(sloppiness), to: Sketch.Canvas.Style, as: :roughness
+
+  @doc "Every token's client data, by property."
+  defdelegate style_token_data, to: Sketch.Canvas.Style, as: :token_data
+
   defdelegate default_box(element_count), to: Sketch.Canvas.Geometry
+
+  @doc "The kinds whose ends may be bound to another element (ADR 0016)."
+  defdelegate binding_kinds, to: Sketch.Canvas.Binding, as: :kinds
+
+  @doc "The kinds the client binds an arrow end to (ADR 0016)."
+  defdelegate binding_target_kinds, to: Sketch.Canvas.Binding, as: :target_kinds
+
+  defdelegate binding_anchor_scale, to: Sketch.Canvas.Binding, as: :anchor_scale
+
+  defdelegate binding_ends, to: Sketch.Canvas.Binding, as: :ends
+
+  defdelegate binding_fields(end_name), to: Sketch.Canvas.Binding, as: :fields
+
+  @doc "The kinds whose text is a label at a draggable offset."
+  defdelegate label_kinds, to: Sketch.Canvas.Label, as: :kinds
+
+  defdelegate label_default, to: Sketch.Canvas.Label, as: :default
+
+  @doc "A label offset clamped into its box."
+  defdelegate label_clamp(offset), to: Sketch.Canvas.Label, as: :clamp
+
+  @doc "The point of a label offset in a box, relative to the box origin."
+  defdelegate label_point(width, height, offset), to: Sketch.Canvas.Label, as: :point
+
+  @doc "Where a label's text block is centred so it stays inside the box when it fits."
+  defdelegate label_placed(width, height, offset, block_width, block_height),
+    to: Sketch.Canvas.Label,
+    as: :placed
+
+  @doc "The anchor of a point on a target's box, in per mille (ADR 0016)."
+  defdelegate binding_anchor_for(point, box), to: Sketch.Canvas.Binding, as: :anchor_for
+
+  @doc "The ids an element's ends are bound to (ADR 0016)."
+  defdelegate binding_targets(element), to: Sketch.Canvas.Binding, as: :targets
+
+  @doc "An element as drawn, its bound ends on their targets' current boxes (ADR 0016)."
+  defdelegate resolve_binding(element, box_of), to: Sketch.Canvas.Binding, as: :resolve
+
+  @doc "An element as drawn on a board state: its bound ends on their targets (ADR 0016)."
+  defdelegate drawn_element(board_state, element), to: Sketch.Canvas.BoardState, as: :drawn
+
+  defdelegate board_bound_to(board_state, element_id),
+    to: Sketch.Canvas.BoardState,
+    as: :bound_to
+
+  defdelegate board_binding_target?(board_state, element_id),
+    to: Sketch.Canvas.BoardState,
+    as: :binding_target?
 
   defdelegate fit_shape(kind, box, points), to: Sketch.Canvas.Geometry
 
@@ -85,8 +142,4 @@ defmodule Sketch.Canvas do
     as: :apply_event
 
   defdelegate board_erased?(board_state, element_id), to: Sketch.Canvas.BoardState, as: :erased?
-
-  defdelegate board_element_count(board_state),
-    to: Sketch.Canvas.BoardState,
-    as: :element_count
 end

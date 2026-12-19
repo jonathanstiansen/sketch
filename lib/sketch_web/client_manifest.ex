@@ -24,7 +24,7 @@ defmodule SketchWeb.ClientManifest do
   export interface KindSpec {
     readonly id: ElementKind
     readonly geometry: "box" | { readonly points: { readonly min: number; readonly max: number } }
-    readonly text: "none" | "optional" | "required"
+    readonly text: "none" | "optional" | "required" | "label"
     readonly drawGesture: "box" | "two_point" | "path" | "click_to_type"
     readonly defaultSize: { readonly width: number; readonly height: number }
     readonly style: readonly StyleProperty[]
@@ -90,7 +90,7 @@ defmodule SketchWeb.ClientManifest do
       literal_list("ELEMENT_KINDS", "ElementKind", Sketch.Canvas.element_kinds()),
       literal_list("STYLE_PROPERTIES", "StyleProperty", Sketch.Canvas.style_properties()),
       style_tokens(),
-      stroke_widths(),
+      style_token_data(),
       dash_arrays(),
       @kind_spec_interface,
       record(
@@ -114,6 +114,14 @@ defmodule SketchWeb.ClientManifest do
         "TypedKind",
         for(%{id: id, draw_gesture: :click_to_type} <- specs, do: id)
       ),
+      literal_list("LABEL_KINDS", "LabelKind", Sketch.Canvas.label_kinds()),
+      literal_list("BINDING_KINDS", "BindingKind", Sketch.Canvas.binding_kinds()),
+      literal_list(
+        "BINDING_TARGET_KINDS",
+        "BindingTargetKind",
+        Sketch.Canvas.binding_target_kinds()
+      ),
+      "export const ANCHOR_SCALE = #{Sketch.Canvas.binding_anchor_scale()}\n",
       @tool_spec_interface,
       tools(),
       "export type ToolId = (typeof TOOLS)[number][\"id\"]\n",
@@ -177,24 +185,41 @@ defmodule SketchWeb.ClientManifest do
       "export const STYLE_TOKENS = {\n",
       Enum.map_join(entries, "", fn {key, value} -> "  #{key}: #{value},\n" end),
       "} as const satisfies Record<StyleProperty, readonly string[]>\n\n",
-      "export type StyleToken<P extends StyleProperty> = (typeof STYLE_TOKENS)[P][number]\n"
+      "export type StyleToken<P extends StyleProperty> = (typeof STYLE_TOKENS)[P][number]\n\n",
+      "export const STYLE_DEFAULTS: { readonly [P in StyleProperty]: StyleToken<P> } = {\n",
+      Enum.map_join(Sketch.Canvas.style_properties(), "", fn property ->
+        "  #{property}: #{string(Map.fetch!(Sketch.Canvas.style_defaults(), property))},\n"
+      end),
+      "}\n"
     ]
     |> IO.iodata_to_binary()
   end
 
-  defp stroke_widths do
-    record(
-      "STROKE_WIDTHS",
-      "Record<StyleToken<\"stroke_width\">, { readonly stroke: number; readonly sketch: string }>",
-      Enum.map(Sketch.Canvas.style_tokens(:stroke_width), fn width ->
-        {width,
-         object(
-           stroke: Sketch.Canvas.style_stroke_px(width),
-           sketch: string(Sketch.Canvas.style_sketch_px(width))
-         )}
-      end)
-    )
+  defp style_token_data do
+    data = Sketch.Canvas.style_token_data()
+
+    entries =
+      for property <- Sketch.Canvas.style_properties(), Map.has_key?(data, property) do
+        tokens =
+          Enum.map_join(Sketch.Canvas.style_tokens(property), ", ", fn token ->
+            "#{token}: #{token_fields(Map.fetch!(data[property], token))}"
+          end)
+
+        "  #{property}: { #{tokens} },\n"
+      end
+
+    ["export const STYLE_TOKEN_DATA = {\n", entries, "} as const\n\n"]
   end
+
+  defp token_fields(fields) do
+    fields
+    |> Enum.sort()
+    |> Enum.map(fn {key, value} -> {key, token_value(value)} end)
+    |> object()
+  end
+
+  defp token_value(value) when is_integer(value), do: Integer.to_string(value)
+  defp token_value(value), do: string(value)
 
   defp dash_arrays do
     widths = Sketch.Canvas.style_tokens(:stroke_width)
@@ -322,6 +347,7 @@ defmodule SketchWeb.ClientManifest do
   defp field_type(:points), do: "readonly { readonly x: number; readonly y: number }[]"
   defp field_type({:style_token, property}), do: "StyleToken<#{string(property)}>"
   defp field_type({:list, type}), do: "readonly #{field_type(type)}[]"
+  defp field_type({:nullable, type}), do: "#{field_type(type)} | null"
   defp field_type(payload) when is_map(payload), do: payload_type(payload)
 
   defp context_overlaps do

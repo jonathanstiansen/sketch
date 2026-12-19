@@ -237,6 +237,19 @@
         "assets/test/shortcut_parity.test.ts",
         "assets/test/tools.test.ts"
       ]
+    },
+    %{
+      id: "A24",
+      check: :source_scan,
+      rule: "Style properties are listed only by the style registry: a new property needs no edit to code that handles every property",
+      status: :enforced,
+      enforcement:
+        "No file in lib or assets/js outside style_property_paths names more than two of Sketch.Canvas.style_properties/0, as snake_case or as a data-kebab-case attribute, so code that handles every property derives the list from the registry (ADR 0006, ADR 0014). The Ash attributes and their one_of constraints, BoardLive's token check (Sketch.Canvas.style_token/2), the elements' data attributes, the client's STYLE_DEFAULTS and the clipboard envelope all derive from the registry. Property tests at the boundaries hold every property to the same contract: any registry style round-trips through create_element and commit_style and is refused outside the registry (test/sketch/properties/style_registry_test.exs), and any registry style round-trips through the clipboard envelope (assets/test/clipboard_logic.test.ts)",
+      verified_by: [
+        "test/architecture/source_policy_test.exs",
+        "test/sketch/properties/style_registry_test.exs",
+        "assets/test/clipboard_logic.test.ts"
+      ]
     }
   ],
   ci_requirements: [
@@ -285,8 +298,8 @@
       item: 12,
       check: "Every event a board client pushes is declared in SketchWeb.BoardEvents and pushed through the typed pushClientEvent, and selection state appears in no event, payload or broadcast (addendum D8)",
       status: :enforced,
-      verified_by: ["test/architecture/board_events_test.exs", "test/architecture/typescript_policy_test.exs", "assets/js/hooks/client_events.ts"],
-      note: "tsc rejects an undeclared event or field, the contract rejects a field naming selection state at compile time, and a source scan rejects a raw pushEvent outside client_push_paths and selection names in BoardLive's event code"
+      verified_by: ["test/architecture/board_events_test.exs", "test/architecture/typescript_policy_test.exs", "assets/js/hooks/client_events.ts", "assets/js/hooks/mutations.ts"],
+      note: "tsc rejects an undeclared event or field, the contract rejects a field naming selection state at compile time, and a source scan rejects a raw pushEvent outside client_push_paths and selection names in BoardLive's event code; a second scan rejects pushing a durable event (SketchWeb.BoardEvents.durable/0) outside durable_push_paths, so every write goes through the mutation layer that records undo (ADR 0015)"
     },
     %{
       item: 13,
@@ -301,6 +314,14 @@
     process_behaviour_exceptions: [],
     pointer_event_files: [
       {"assets/js/hooks/canvas.ts", "The designated canvas hook (A13)"}
+    ],
+    style_property_paths: [
+      {"lib/sketch/canvas/style.ex", "The style registry itself (ADR 0006, A24)"},
+      {"lib/sketch/canvas/kinds/", "Kind specs declare which properties style each kind (ADR 0006, A24)"},
+      {"lib/sketch_web/element_renderer.ex", "Server helpers that turn each property into SVG (ADR 0006, A24)"},
+      {"assets/js/elements/style.ts", "Client twin of the element renderer's style helpers (ADR 0006, A24)"},
+      {"lib/sketch_web/components/style_panel.ex", "One icon per property in the properties panel (ADR 0006, A24)"},
+      {"assets/js/generated/", "Files written by mix tasks, never edited by hand (A24)"}
     ],
     kind_branching_paths: [
       {"lib/sketch/canvas/kinds/", "Kind modules (A22, ADR 0004)"},
@@ -331,6 +352,10 @@
     ],
     client_push_paths: [
       {"assets/js/hooks/client_events.ts", "The one typed wrapper around pushEvent (CI requirement 12)"}
+    ],
+    durable_push_paths: [
+      {"assets/js/hooks/mutations.ts",
+       "The mutation layer: the one place that pushes a durable board event, so every write records its undo entry (ADR 0015, CI requirement 12)"}
     ],
     broadcast_paths: [
       {"lib/sketch_web/live/board_live.ex", "Checked by board_event_violations: only broadcast_preview broadcasts (A10)"}
