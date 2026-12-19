@@ -98,6 +98,12 @@ export function encodeElements(elements: readonly ElementSnapshot[]): string {
   return JSON.stringify({ type: ENVELOPE_TYPE, version: ENVELOPE_VERSION, elements: elements.map(flat) })
 }
 
+export function copyError(elements: readonly ElementSnapshot[], selectedCount: number): string | undefined {
+  if (elements.length !== selectedCount) return "Couldn't read every selected element"
+  if (elements.length > MAX_PASTED_ELEMENTS) return `Copy up to ${String(MAX_PASTED_ELEMENTS)} elements at a time`
+  return undefined
+}
+
 function parsedJson(text: string): unknown {
   try {
     return JSON.parse(text)
@@ -109,8 +115,11 @@ function parsedJson(text: string): unknown {
 function decodedEnvelope(envelope: Record<string, unknown>): Decoded {
   if (envelope.version !== ENVELOPE_VERSION) return { status: "rejected", reason: "Can't paste: unsupported clipboard version" }
   const { elements } = envelope
-  if (!Array.isArray(elements) || elements.length === 0 || elements.length > MAX_PASTED_ELEMENTS) {
+  if (!Array.isArray(elements) || elements.length === 0) {
     return { status: "rejected", reason: "Can't paste: no elements in the clipboard" }
+  }
+  if (elements.length > MAX_PASTED_ELEMENTS) {
+    return { status: "rejected", reason: `Paste up to ${String(MAX_PASTED_ELEMENTS)} elements at a time` }
   }
   const valid = elements.map(validElement)
   const snapshots = valid.flatMap((element) => element ?? [])

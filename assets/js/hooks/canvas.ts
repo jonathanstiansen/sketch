@@ -89,7 +89,7 @@ import {
 } from "./zoom_logic"
 import { isShortcutKey } from "./shortcuts"
 import { lineMeasurer, readClipboardText, writeClipboardText } from "./clipboard"
-import { clipboardActionFor, decodeClipboard, duplicated, encodeElements, pastedText, placedAround } from "./clipboard_logic"
+import { clipboardActionFor, copyError, decodeClipboard, duplicated, encodeElements, pastedText, placedAround } from "./clipboard_logic"
 import {
   DEFAULT_TOOL,
   defaultSize,
@@ -1275,6 +1275,11 @@ export class Canvas extends ViewHook {
       return
     }
     event.preventDefault()
+    const error = copyError(sources, selected.length)
+    if (error !== undefined) {
+      this.flash(error)
+      return
+    }
     const ids = selected.flatMap((rect) => rect.dataset.element ?? [])
     void this.copySelected(sources, action === "cut" ? ids : [])
   }

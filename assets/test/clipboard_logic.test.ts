@@ -6,6 +6,7 @@ import {
   ENVELOPE_TYPE,
   MAX_PASTED_ELEMENTS,
   clipboardActionFor,
+  copyError,
   decodeClipboard,
   duplicated,
   encodeElements,
@@ -76,6 +77,14 @@ const anyPoint = fc.record({ x: fc.integer({ min: -1000, max: 6000 }), y: fc.int
 function inCanvas(element: ElementSnapshot): boolean {
   return element.x >= 0 && element.y >= 0 && element.x + element.width <= canvas.width && element.y + element.height <= canvas.height
 }
+
+void test("copy and cut require a complete selection that fits in one paste", () => {
+  const full = Array.from({ length: MAX_PASTED_ELEMENTS }, () => rectangle)
+  assert.equal(copyError(full, full.length), undefined)
+  assert.equal(decodeClipboard(encodeElements(full)).status, "elements")
+  assert.ok(copyError([...full, rectangle], full.length + 1))
+  assert.ok(copyError([rectangle], 2))
+})
 
 const rectangle: ElementSnapshot = {
   kind: "rectangle",
