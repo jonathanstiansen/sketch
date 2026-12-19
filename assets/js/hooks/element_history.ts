@@ -1,3 +1,4 @@
+import { hasShape, isRecord } from "./payload.ts"
 import { BINDING_ENDS, bindingsFrom, type Binding, type BindingEnd, type Bindings } from "./binding_logic.ts"
 import type { Box, Point } from "./canvas_logic.ts"
 import { History, type Recorded } from "./history_logic.ts"
@@ -36,20 +37,8 @@ export interface HistoryKeyInput extends ShortcutInput {
   readonly editable: boolean
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
-function isPoint(value: unknown): value is Point {
-  return isRecord(value) && Number.isInteger(value.x) && Number.isInteger(value.y)
-}
-
 function hasStyle(value: Record<string, unknown>): boolean {
   return STYLE_PROPERTIES.every((property) => isStyleToken(property, value[property]))
-}
-
-function hasBox<T extends Record<string, unknown>>(value: T): value is T & Box {
-  return ["x", "y", "width", "height"].every((key) => Number.isInteger(value[key]))
 }
 
 function eventBinding(value: Record<string, unknown>, end: BindingEnd): Binding | undefined {
@@ -83,9 +72,9 @@ function bindingPayloads(bindings: BindingChange): { start_binding?: ReturnType<
 
 export function recordedElement(value: unknown): Recorded<ElementSnapshot> | undefined {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.text !== "string") return undefined
-  const { kind, points, seed } = value
+  const { kind, seed } = value
   if (typeof kind !== "string" || !isElementKind(kind) || !isSeed(seed) || !hasStyle(value)) return undefined
-  if (!Array.isArray(points) || !points.every(isPoint) || !hasBox(value)) return undefined
+  if (!hasShape(value)) return undefined
   return {
     id: value.id,
     snapshot: {
@@ -94,7 +83,7 @@ export function recordedElement(value: unknown): Recorded<ElementSnapshot> | und
       y: value.y,
       width: value.width,
       height: value.height,
-      points: points.map(({ x, y }) => ({ x, y })),
+      points: value.points.map(({ x, y }) => ({ x, y })),
       text: value.text,
       seed,
       style: styleFrom((property) => value[property]),

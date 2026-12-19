@@ -1,3 +1,4 @@
+import { isRecord } from "./payload.ts"
 import { pushClientEvent, type EventPusher } from "./client_events.ts"
 import {
   createPayload,
@@ -15,10 +16,6 @@ export interface MutationHost {
   canReplay(): boolean
   historyChanged(): void
   failed(message: string): void
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
 }
 
 function isOk(reply: unknown): boolean {

@@ -1,3 +1,4 @@
+import { hasShape, isRecord } from "./payload.ts"
 import { ViewHook } from "phoenix_live_view"
 import { pushClientEvent } from "./client_events.ts"
 import {
@@ -291,18 +292,6 @@ function clientPoint(event: PointerEvent): Point {
   return { x: event.clientX, y: event.clientY }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
-function isBox(value: Record<string, unknown>): boolean {
-  return ["x", "y", "width", "height"].every((key) => Number.isInteger(value[key]))
-}
-
-function isPoints(value: unknown): value is readonly Point[] {
-  return Array.isArray(value) && value.every((point) => isRecord(point) && Number.isInteger(point.x) && Number.isInteger(point.y))
-}
-
 function isDragRef(value: unknown): value is DragRef {
   return isRecord(value) && typeof value.element_id === "string" && typeof value.drag_id === "string"
 }
@@ -316,8 +305,7 @@ function isGroupEntry(value: unknown): value is GroupPreviewEntry {
     isRecord(value) &&
     typeof value.element_id === "string" &&
     Number.isInteger(value.base_version) &&
-    isBox(value) &&
-    isPoints(value.points)
+    hasShape(value)
   )
 }
 
@@ -346,8 +334,7 @@ function isPreview(value: unknown): value is Preview {
     isRecord(value) &&
     Number.isInteger(value.seq) &&
     Number.isInteger(value.base_version) &&
-    isBox(value) &&
-    isPoints(value.points) &&
+    hasShape(value) &&
     isOptionalText(value.text)
   )
 }
@@ -365,8 +352,7 @@ function isDrawPreview(value: unknown): value is Omit<DrawPreview, "style"> & Re
     typeof value.drag_id === "string" &&
     Number.isInteger(value.seq) &&
     (value.seed === undefined || isSeed(value.seed)) &&
-    isBox(value) &&
-    isPoints(value.points) &&
+    hasShape(value) &&
     isOptionalText(value.text)
   )
 }
@@ -724,6 +710,10 @@ export class Canvas extends ViewHook {
     this.cursorLayer.highlight(cursor.viewer_id, FOUND_CURSOR_CLASS)
   }
 
+  private pointerBusy(): boolean {
+    return this.gesture !== undefined || this.erase !== undefined || this.pan !== undefined || this.marquee !== undefined
+  }
+
   private onPointerDown = (event: PointerEvent): void => {
     if (this.textEditor !== undefined) {
       if (!this.textEditor.contains(event.target)) {
@@ -732,7 +722,7 @@ export class Canvas extends ViewHook {
       }
       return
     }
-    if (this.gesture !== undefined || this.erase !== undefined || this.pan !== undefined || this.marquee !== undefined) return
+    if (this.pointerBusy()) return
     const target = event.target instanceof Element ? event.target : null
     const rect = target?.closest<SVGElement>("[data-element]") ?? null
     const handle = target?.closest<SVGRectElement>("rect[data-handle]")?.dataset.handle
@@ -1079,7 +1069,10 @@ export class Canvas extends ViewHook {
     }
     const gesture = this.gesture
     if (gesture?.pointerId !== event.pointerId) return
-    const pointer = this.canvasPoint(event)
+    this.updateGesture(gesture, this.canvasPoint(event))
+  }
+
+  private updateGesture(gesture: Gesture, pointer: Point): void {
     if (gesture.mode === "draw") {
       this.updateDraw(gesture, pointer)
     } else if (gesture.mode === "copy") {
@@ -1125,7 +1118,7 @@ export class Canvas extends ViewHook {
     }
     edit.shape = editedShape(edit, pointer, this.canvasSize())
     this.showElement(edit.rect, edit.shape)
-    if (edit.mode === "endpoint" && endsBind(edit.rect)) this.showBindingTarget(pointer, edit.elementId)
+    if (edit.mode === "endpoint" && endsBind(edit.rect)) this.showBindingTarget(endpointPoint(edit.shape, edit.endpoint), edit.elementId)
     this.schedulePreview(edit, () => {
       this.sendPreview(edit)
     })
@@ -1158,6 +1151,10 @@ export class Canvas extends ViewHook {
     if (this.marquee?.pointerId === event.pointerId) this.finishMarquee(this.marquee)
     const gesture = this.gesture
     if (gesture?.pointerId !== event.pointerId) return
+    this.finishGesture(gesture)
+  }
+
+  private finishGesture(gesture: Gesture): void {
     this.endGesture(gesture)
     if (gesture.mode === "draw") {
       this.finishDraw(gesture)
@@ -1776,14 +1773,20 @@ export class Canvas extends ViewHook {
   private startText(at: Point, text: string, target: TextTarget, frame?: Box, drawn?: Draw): boolean {
     if (!this.online || this.textSession !== undefined) return false
     this.select(EMPTY_SELECTION)
+    const { dragId, seed, style, seq } = drawn ?? {
+      dragId: crypto.randomUUID(),
+      seed: randomSeed(),
+      style: styleForKind(target.kind, this.nextStyle),
+      seq: 0,
+    }
     const session: TextSession = {
       target,
       text,
       box: { ...at, width: 0, height: 0 },
-      dragId: drawn?.dragId ?? crypto.randomUUID(),
-      seed: drawn?.seed ?? randomSeed(),
-      style: drawn?.style ?? styleForKind(target.kind, this.nextStyle),
-      seq: drawn?.seq ?? 0,
+      dragId,
+      seed,
+      style,
+      seq,
       lastSentAt: -Infinity,
       previewTimer: undefined,
       keepAlive: window.setInterval(() => {

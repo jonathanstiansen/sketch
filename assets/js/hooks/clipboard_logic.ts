@@ -1,3 +1,4 @@
+import { isRecord } from "./payload.ts"
 import { MIN_SIZE, groupBox, isBlankText, textBox, textLines, type Box, type Point, type Size } from "./canvas_logic.ts"
 import type { ElementSnapshot } from "./element_history.ts"
 import { clampGroupDelta } from "./selection_logic.ts"
@@ -30,10 +31,6 @@ export function clipboardActionFor(input: ClipboardKeyInput): ClipboardActionId 
   return shortcut?.group === "clipboard" && isClipboardAction(shortcut.action) ? shortcut.action : undefined
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 function isCoordinate(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0
 }
@@ -50,6 +47,10 @@ function boxOf(value: Record<string, unknown>, points: boolean): Box | undefined
   return { x, y, width, height }
 }
 
+function pointInBox(point: unknown, box: Box): point is Point {
+  return isRecord(point) && isCoordinate(point.x) && isCoordinate(point.y) && point.x <= box.width && point.y <= box.height
+}
+
 function pointsOf(value: unknown, box: Box, kind: keyof typeof KIND_SPECS): Point[] | undefined {
   if (!Array.isArray(value)) return undefined
   const { geometry } = KIND_SPECS[kind]
@@ -57,8 +58,7 @@ function pointsOf(value: unknown, box: Box, kind: keyof typeof KIND_SPECS): Poin
   if (value.length < min || value.length > max) return undefined
   const points: Point[] = []
   for (const point of value) {
-    if (!isRecord(point) || !isCoordinate(point.x) || !isCoordinate(point.y)) return undefined
-    if (point.x > box.width || point.y > box.height) return undefined
+    if (!pointInBox(point, box)) return undefined
     points.push({ x: point.x, y: point.y })
   }
   return points

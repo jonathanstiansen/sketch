@@ -42,7 +42,7 @@ export class TextEditor {
     this.textarea.setAttribute("aria-label", "Text")
     this.textarea.spellcheck = false
     this.textarea.wrap = options.note === undefined ? "off" : "soft"
-    this.textarea.maxLength = options.maxLength
+    this.textarea.maxLength = options.maxLength * 2
     this.textarea.value = initialText
     this.textarea.style.fontSize = `${String(options.layout.fontSize)}px`
     this.textarea.style.lineHeight = `${String(options.layout.lineHeight)}px`
@@ -85,7 +85,17 @@ export class TextEditor {
     this.options.onCommit(text, box)
   }
 
+  private limitText(): void {
+    const { value, selectionEnd } = this.textarea
+    if (value.length <= this.options.maxLength) return
+    const excess = Array.from(value).length - this.options.maxLength
+    if (excess <= 0) return
+    const removed = Array.from(value.slice(0, selectionEnd)).slice(-excess).join("")
+    this.textarea.setRangeText("", selectionEnd - removed.length, selectionEnd, "end")
+  }
+
   private onInput = (): void => {
+    this.limitText()
     const box = this.place()
     this.options.onInput(this.text(), box)
   }

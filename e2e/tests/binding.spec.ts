@@ -94,7 +94,10 @@ test("an arrow moved on its own lets go of the shape, and dragging its end onto 
     for (const page of [pageA, pageB]) await expect(page.locator(arrow)).not.toHaveAttribute("data-start-target")
     await expectArrowStart([pageA, pageB], { x: 300, y: 150 }, { x: 600, y: 400 })
 
-    await dragFrom(pageA, { x: 300, y: 150 }, { x: -80, y: 20 })
+    await pressAt(pageA, 303, 150)
+    await moveTo(pageA, 274, 150)
+    await expect(pageA.locator("[data-binding-target]")).toHaveCount(1)
+    await moveTo(pageA, 223, 170)
     await pageA.mouse.up()
     const rectangleId = await pageA.locator(rectangle).getAttribute("data-element")
     for (const page of [pageA, pageB]) await expect(page.locator(arrow)).toHaveAttribute("data-start-target", rectangleId ?? "")
