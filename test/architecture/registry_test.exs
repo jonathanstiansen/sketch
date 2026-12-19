@@ -3,13 +3,13 @@ defmodule Sketch.Architecture.RegistryTest do
 
   alias Sketch.ArchitectureCheck
 
-  @rule_ids for n <- 1..21, do: "A" <> String.pad_leading(Integer.to_string(n), 2, "0")
+  @rule_ids for n <- 1..24, do: "A" <> String.pad_leading(Integer.to_string(n), 2, "0")
 
   setup_all do
     %{rules: ArchitectureCheck.registry()[:rules]}
   end
 
-  test "every rule A01-A21 is registered exactly once (A19)", %{rules: rules} do
+  test "every rule A01-A24 is registered exactly once (A19)", %{rules: rules} do
     assert Enum.map(rules, & &1.id) == @rule_ids
   end
 
@@ -31,6 +31,14 @@ defmodule Sketch.Architecture.RegistryTest do
     end
   end
 
+  test "every CI requirement that names verification files names files that exist" do
+    for requirement <- ArchitectureCheck.registry()[:ci_requirements],
+        path <- Map.get(requirement, :verified_by, []) do
+      assert File.exists?(path),
+             "CI requirement #{requirement.item} verified_by #{path} does not exist"
+    end
+  end
+
   test "every architecture test is referenced by the registry", %{rules: rules} do
     referenced = rules |> Enum.flat_map(& &1.verified_by) |> MapSet.new()
 
@@ -47,6 +55,26 @@ defmodule Sketch.Architecture.RegistryTest do
     for rule <- rules do
       assert architecture =~ rule.id, "ARCHITECTURE.md does not mention #{rule.id}"
     end
+  end
+
+  test "ARCHITECTURE.md lists each check category's rule IDs as architecture/rules.exs declares them" do
+    violations = ArchitectureCheck.rule_category_violations(File.cwd!())
+
+    assert violations == [], ArchitectureCheck.format_violations(violations)
+  end
+
+  test "rejects a stale rule ID list, a list with no category and a category with no list" do
+    violations =
+      ArchitectureCheck.rule_category_violations(
+        "test/architecture/fixtures/files/rule_categories"
+      )
+
+    assert Enum.map(violations, & &1.detail) |> Enum.sort() == [
+             "Dependencies lists nil; architecture/rules.exs says [\"A03\"]",
+             "Source files lists [\"A02\"]; architecture/rules.exs says [\"A02\", \"A04\"]",
+             "Stale category lists [\"A01\"]; architecture/rules.exs says nil",
+             "unknown check category :nonsense"
+           ]
   end
 
   defp valid_status?(:enforced), do: true

@@ -14,10 +14,13 @@ defmodule SketchWeb.Router do
     plug :accepts, ["json"]
   end
 
+  get "/healthz", SketchWeb.HealthController, :show
+
   scope "/", SketchWeb do
     pipe_through :browser
 
-    get "/", PageController, :home
+    live "/", HomeLive
+    live "/b/:board_id", BoardLive
   end
 
   # Other scopes may use custom stacks.

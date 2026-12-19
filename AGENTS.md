@@ -6,7 +6,7 @@ Sketch is a small collaborative canvas built with Ash, Phoenix LiveView and Post
 
 - [docs/SPEC.md](docs/SPEC.md) is the specification.
 - [docs/SPEC-ADDENDUM.md](docs/SPEC-ADDENDUM.md) overrides the spec where they conflict.
-- [ARCHITECTURE.md](ARCHITECTURE.md) explains the architecture rules A01-A21; [architecture/rules.exs](architecture/rules.exs) is the machine-readable registry.
+- [ARCHITECTURE.md](ARCHITECTURE.md) explains the architecture rules A01-A24; [architecture/rules.exs](architecture/rules.exs) is the machine-readable registry.
 - Architecture decisions are recorded in [docs/adr/](docs/adr/) using the format of [ADR 0001](docs/adr/0001-ash-atomic-lww-consistency.md): YAML front matter (`type`, `id`, `title`, `status`, `date`) followed by Context, Decision, Alternatives considered and Consequences.
 
 ## Project guidelines
@@ -17,6 +17,17 @@ Sketch is a small collaborative canvas built with Ash, Phoenix LiveView and Post
 - Start PostgreSQL with `docker compose -f compose.dev.yaml up -d`.
 - Default to no code comments; extract well-named functions instead.
 - After changing usage rules config or deps, run `mix usage_rules.sync`. Everything between the `usage-rules` markers below is generated.
+- Keyboard shortcuts: declare every chord in a registry aggregated by `SketchWeb.Shortcuts` (A23, see ARCHITECTURE.md "Keyboard shortcuts"); never compare `event.key` or `event.code` in a hook. A registry declares its own groups (`shortcut_groups/0`) and, when needed, focus contexts with the contexts they overlap (`shortcut_contexts/0`); every chord names a modifier policy (`:exact`, `:ignore_alt`, or `:any` for a cancel). Don't reuse another feature's group or edit `SketchWeb.Shortcuts.Aggregate` to add one.
+- Docs refer to a registry (for example `SketchWeb.Shortcuts.registries/0`) instead of listing its members; a test rejects such lists (CI requirement 10).
+- Pointer gestures: declare each one in a registry's `pointer_gestures/0` (button, tools, target, modifiers, action; A23); `pointerAction` reads the generated `POINTER_GESTURES`, never hand-written branches. A help row without chords comes only from a gesture's `help`, with its keys derived from the gesture.
+- Board events: declare every event a board client pushes in `SketchWeb.BoardEvents`, a relay-only one in `@transient` with a valid `example` (the A10 test sends every example and asserts zero Repo queries) and a writing one in `@durable` with the `Sketch.Canvas` action it reaches. Push with `pushClientEvent`, never `pushEvent` (CI requirement 12); a durable event only from `BoardMutations` in `assets/js/hooks/mutations.ts`, which records undo (ADR 0015). Selection state is never pushed, relayed or stored (addendum D8); the contract refuses a field named after it.
+- Playwright: create every browser context, in E2E tests and evidence scripts alike, with `newContext(browser, options)` from `e2e/tests/support/contexts.ts`, never `browser.newContext` or `browser.newPage` (CI requirement 11). An evidence script imports it from `../../../e2e/tests/support/contexts.ts`.
+- A new `e2e/package.json` dependency needs an entry in `e2e_npm_deps` in `architecture/rules.exs`, which a human reviews; a mock library is denied by name in `e2e_mock_packages` (A18).
+- Layout: `e2e/tests/layout.spec.ts` must pass at 860, 1024, 1280 and 1600 px; fix an overlap in the layout, never in the test.
+
+### Processes
+
+- Stop only processes you started, by PID: keep the PID (`server=$!`) and `kill "$server"`. Never `pkill`, `killall` or `kill` by name, port or pattern; the human's servers run on this machine too. A source-policy test enforces this for every tracked script (by `git ls-files`, wherever it lives) and DEMO.md exec blocks.
 
 ### Phoenix v1.8 guidelines
 

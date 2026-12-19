@@ -112,6 +112,7 @@ defmodule Sketch.MixProject do
       "ts.check": [
         "cmd --cd assets npm run typecheck",
         "cmd --cd assets npm run lint",
+        "cmd --cd assets npm test",
         "cmd --cd e2e npm run typecheck",
         "cmd --cd e2e npm run lint"
       ],
@@ -120,6 +121,8 @@ defmodule Sketch.MixProject do
         "compile --warnings-as-errors --force",
         "credo --strict",
         "dialyzer",
+        "sketch.gen.manifest --check",
+        "sketch.gen.render_fixtures --check",
         "ts.check",
         "ash.codegen --check",
         "test --warnings-as-errors"

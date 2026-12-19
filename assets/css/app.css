@@ -103,3 +103,318 @@
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
 /* This file is for your main application CSS */
+
+#canvas-viewport:is([data-tool="rectangle"], [data-tool="diamond"], [data-tool="ellipse"], [data-tool="arrow"], [data-tool="line"], [data-tool="note"]) {
+  cursor: crosshair;
+}
+
+#canvas-viewport:is([data-tool="hand"], [data-space-held="true"]) {
+  cursor: grab;
+}
+
+#canvas-viewport[data-panning="true"] {
+  cursor: grabbing;
+}
+
+#canvas-viewport:not([data-tool="selection"]) [data-element],
+#canvas-viewport:is([data-space-held="true"], [data-panning="true"]) :is([data-element], rect[data-handle]) {
+  cursor: inherit;
+}
+
+.local-preview {
+  opacity: 0.7;
+}
+
+.local-preview,
+.local-preview * {
+  pointer-events: none;
+}
+
+.selection-outline {
+  fill: none;
+  stroke: var(--color-secondary);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.selection-group-outline {
+  fill: none;
+  stroke: var(--color-secondary);
+  stroke-width: 1;
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.selection-marquee {
+  fill: color-mix(in oklab, var(--color-secondary) 8%, transparent);
+  stroke: var(--color-secondary);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+}
+
+[data-style-property][data-mixed] [data-style-value] {
+  border-style: dashed;
+  border-color: color-mix(in oklab, currentColor 35%, transparent);
+}
+
+.selection-handle {
+  fill: var(--color-base-100);
+  stroke: var(--color-secondary);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+[data-line-hit],
+[data-freedraw-hit] {
+  vector-effect: non-scaling-stroke;
+}
+
+.selection-handle-nw,
+.selection-handle-se {
+  cursor: nwse-resize;
+}
+
+.selection-handle-ne,
+.selection-handle-sw {
+  cursor: nesw-resize;
+}
+
+.selection-handle-start,
+.selection-handle-end {
+  cursor: move;
+}
+
+#canvas-viewport {
+  --sketch-text-font: ui-sans-serif, system-ui, sans-serif;
+}
+
+#canvas-viewport[data-tool="text"] {
+  cursor: text;
+}
+
+#canvas-viewport[data-tool="eraser"] {
+  cursor: cell;
+}
+
+[data-element][data-erasing] {
+  opacity: 0.25;
+  transition: opacity 120ms ease-out;
+}
+
+.text-element {
+  font-family: var(--sketch-text-font);
+}
+
+.text-element tspan {
+  white-space: pre;
+}
+
+
+[data-kind="text"][data-text-editing],
+[data-text-editing] [data-text-body],
+[data-text-editing] [data-label] {
+  visibility: hidden;
+}
+
+:root {
+  --note-fill: oklch(0.93 0.13 98);
+  --note-edge: oklch(0.7 0.13 92);
+  --palette-stroke-ink: var(--color-base-content);
+  --palette-stroke-red: oklch(0.55 0.21 27);
+  --palette-stroke-green: oklch(0.52 0.14 150);
+  --palette-stroke-blue: oklch(0.52 0.19 262);
+  --palette-stroke-orange: oklch(0.64 0.18 50);
+  --palette-fill-auto: var(--color-primary);
+  --palette-fill-none: transparent;
+  --palette-fill-red: oklch(0.87 0.08 25);
+  --palette-fill-green: oklch(0.9 0.08 150);
+  --palette-fill-blue: oklch(0.88 0.06 250);
+  --palette-fill-yellow: oklch(0.93 0.12 98);
+}
+
+:root:not([data-theme]) {
+  @media (prefers-color-scheme: dark) {
+    --note-fill: oklch(0.4 0.07 95);
+    --note-edge: oklch(0.55 0.1 95);
+    --palette-stroke-ink: var(--color-base-content);
+    --palette-stroke-red: oklch(0.72 0.17 25);
+    --palette-stroke-green: oklch(0.76 0.15 150);
+    --palette-stroke-blue: oklch(0.74 0.13 255);
+    --palette-stroke-orange: oklch(0.79 0.15 62);
+    --palette-fill-auto: var(--color-primary);
+    --palette-fill-none: transparent;
+    --palette-fill-red: oklch(0.42 0.1 25);
+    --palette-fill-green: oklch(0.42 0.08 150);
+    --palette-fill-blue: oklch(0.41 0.08 255);
+    --palette-fill-yellow: oklch(0.45 0.08 95);
+  }
+}
+
+[data-theme="dark"] {
+  --note-fill: oklch(0.4 0.07 95);
+  --note-edge: oklch(0.55 0.1 95);
+  --palette-stroke-ink: var(--color-base-content);
+  --palette-stroke-red: oklch(0.72 0.17 25);
+  --palette-stroke-green: oklch(0.76 0.15 150);
+  --palette-stroke-blue: oklch(0.74 0.13 255);
+  --palette-stroke-orange: oklch(0.79 0.15 62);
+  --palette-fill-auto: var(--color-primary);
+  --palette-fill-none: transparent;
+  --palette-fill-red: oklch(0.42 0.1 25);
+  --palette-fill-green: oklch(0.42 0.08 150);
+  --palette-fill-blue: oklch(0.41 0.08 255);
+  --palette-fill-yellow: oklch(0.45 0.08 95);
+}
+
+.stroke-palette-ink { stroke: var(--palette-stroke-ink); }
+.stroke-palette-red { stroke: var(--palette-stroke-red); }
+.stroke-palette-green { stroke: var(--palette-stroke-green); }
+.stroke-palette-blue { stroke: var(--palette-stroke-blue); }
+.stroke-palette-orange { stroke: var(--palette-stroke-orange); }
+
+.ink-palette-ink { fill: var(--palette-stroke-ink); }
+.ink-palette-red { fill: var(--palette-stroke-red); }
+.ink-palette-green { fill: var(--palette-stroke-green); }
+.ink-palette-blue { fill: var(--palette-stroke-blue); }
+.ink-palette-orange { fill: var(--palette-stroke-orange); }
+
+.cursor-color-ink { --cursor-color: var(--palette-stroke-ink); }
+.cursor-color-red { --cursor-color: var(--palette-stroke-red); }
+.cursor-color-green { --cursor-color: var(--palette-stroke-green); }
+.cursor-color-blue { --cursor-color: var(--palette-stroke-blue); }
+.cursor-color-orange { --cursor-color: var(--palette-stroke-orange); }
+
+.cursor-dot {
+  display: inline-block;
+  width: 0.625rem;
+  height: 0.625rem;
+  margin-right: 0.25rem;
+  border-radius: 9999px;
+  background: var(--cursor-color);
+}
+
+.viewer-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  border: 2px solid var(--color-base-100);
+  background: var(--cursor-color);
+  color: var(--color-base-100);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: transform 120ms ease-out, opacity 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.viewer-avatar:hover:not(:disabled),
+.viewer-avatar:focus-visible {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 2px var(--cursor-color);
+  position: relative;
+  z-index: 1;
+}
+
+.viewer-avatar:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@keyframes remote-cursor-found {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.6); }
+  100% { transform: scale(1); }
+}
+
+.remote-cursor-found .remote-cursor-arrow {
+  transform-box: fill-box;
+  transform-origin: 0 0;
+  animation: remote-cursor-found 600ms ease-out 2;
+}
+
+.remote-cursor-arrow { fill: var(--cursor-color); stroke: var(--color-base-100); stroke-width: 1.5; stroke-linejoin: round; }
+.remote-cursor-tag { fill: var(--cursor-color); }
+.remote-cursor-name { fill: var(--color-base-100); font-size: 12px; font-family: ui-sans-serif, system-ui, sans-serif; }
+
+.fill-palette-auto { fill: var(--palette-fill-auto); }
+.fill-palette-none { fill: var(--palette-fill-none); }
+.fill-palette-red { fill: var(--palette-fill-red); }
+.fill-palette-green { fill: var(--palette-fill-green); }
+.fill-palette-blue { fill: var(--palette-fill-blue); }
+.fill-palette-yellow { fill: var(--palette-fill-yellow); }
+
+.note-body {
+  stroke: transparent;
+  filter: drop-shadow(0 2px 3px color-mix(in oklab, var(--color-base-content) 30%, transparent));
+}
+
+.note-body.fill-palette-auto {
+  fill: var(--note-fill);
+}
+
+.note-body.fill-palette-none {
+  filter: none;
+}
+
+.note-edge-auto { stroke: var(--note-edge); }
+.note-edge-none { stroke: var(--palette-stroke-ink); }
+.note-edge-red { stroke: color-mix(in oklab, var(--palette-fill-red) 55%, var(--color-base-content)); }
+.note-edge-green { stroke: color-mix(in oklab, var(--palette-fill-green) 55%, var(--color-base-content)); }
+.note-edge-blue { stroke: color-mix(in oklab, var(--palette-fill-blue) 55%, var(--color-base-content)); }
+.note-edge-yellow { stroke: color-mix(in oklab, var(--palette-fill-yellow) 55%, var(--color-base-content)); }
+
+.style-swatch {
+  display: block;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 0.3rem;
+  border: 1px solid color-mix(in oklab, var(--color-base-content) 25%, transparent);
+  background: var(--swatch);
+}
+
+.style-swatch-none {
+  background: linear-gradient(to top right, transparent 45%, var(--palette-stroke-red) 45% 55%, transparent 55%);
+}
+
+.text-editor {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 1px dashed var(--color-secondary);
+  outline-offset: 2px;
+  background: transparent;
+  color: var(--color-base-content);
+  font-family: var(--sketch-text-font);
+  white-space: pre;
+  overflow: hidden;
+  resize: none;
+}
+
+.note-editor {
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.label-editor {
+  text-align: center;
+}
+
+.selection-label-handle {
+  fill: transparent;
+  stroke: var(--color-secondary);
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+  cursor: move;
+}
+
+[data-element][data-binding-target] {
+  filter: drop-shadow(0 0 2px var(--color-secondary)) drop-shadow(0 0 6px var(--color-secondary));
+}
