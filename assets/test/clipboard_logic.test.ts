@@ -6,6 +6,7 @@ import {
   ENVELOPE_TYPE,
   MAX_PASTED_ELEMENTS,
   clipboardActionFor,
+  copyError,
   decodeClipboard,
   duplicated,
   encodeElements,
@@ -76,6 +77,14 @@ const anyPoint = fc.record({ x: fc.integer({ min: -1000, max: 6000 }), y: fc.int
 function inCanvas(element: ElementSnapshot): boolean {
   return element.x >= 0 && element.y >= 0 && element.x + element.width <= canvas.width && element.y + element.height <= canvas.height
 }
+
+void test("copy and cut require a complete selection that fits in one paste", () => {
+  const full = Array.from({ length: MAX_PASTED_ELEMENTS }, () => rectangle)
+  assert.equal(copyError(full, full.length), undefined)
+  assert.equal(decodeClipboard(encodeElements(full)).status, "elements")
+  assert.ok(copyError([...full, rectangle], full.length + 1))
+  assert.ok(copyError([rectangle], 2))
+})
 
 const rectangle: ElementSnapshot = {
   kind: "rectangle",
@@ -342,6 +351,6 @@ void test("Alt on an element with Selection copies it; without Alt it moves; Alt
   assert.equal(pointerAction({ ...base, altKey: false }), "move")
   assert.equal(pointerAction(base), "move")
   assert.equal(pointerAction({ ...base, altKey: true, onHandle: true }), "resize")
-  assert.equal(pointerAction({ ...base, altKey: true, onElement: false }), "deselect")
+  assert.equal(pointerAction({ ...base, altKey: true, onElement: false }), "marquee")
   assert.equal(pointerAction({ ...base, altKey: true, tool: "rectangle" }), "draw")
 })

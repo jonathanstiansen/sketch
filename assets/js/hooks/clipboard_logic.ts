@@ -1,5 +1,6 @@
-import { MIN_SIZE, clamp, isBlankText, textBox, textLines, type Box, type Point, type Size } from "./canvas_logic.ts"
+import { MIN_SIZE, groupBox, isBlankText, textBox, textLines, type Box, type Point, type Size } from "./canvas_logic.ts"
 import type { ElementSnapshot } from "./element_history.ts"
+import { clampGroupDelta } from "./selection_logic.ts"
 import { focusContext, shortcutFor, type ShortcutInput } from "./shortcuts.ts"
 import { isElementKind } from "./tools.ts"
 import { isSeed } from "../elements/dom.ts"
@@ -97,6 +98,12 @@ export function encodeElements(elements: readonly ElementSnapshot[]): string {
   return JSON.stringify({ type: ENVELOPE_TYPE, version: ENVELOPE_VERSION, elements: elements.map(flat) })
 }
 
+export function copyError(elements: readonly ElementSnapshot[], selectedCount: number): string | undefined {
+  if (elements.length !== selectedCount) return "Couldn't read every selected element"
+  if (elements.length > MAX_PASTED_ELEMENTS) return `Copy up to ${String(MAX_PASTED_ELEMENTS)} elements at a time`
+  return undefined
+}
+
 function parsedJson(text: string): unknown {
   try {
     return JSON.parse(text)
@@ -108,8 +115,11 @@ function parsedJson(text: string): unknown {
 function decodedEnvelope(envelope: Record<string, unknown>): Decoded {
   if (envelope.version !== ENVELOPE_VERSION) return { status: "rejected", reason: "Can't paste: unsupported clipboard version" }
   const { elements } = envelope
-  if (!Array.isArray(elements) || elements.length === 0 || elements.length > MAX_PASTED_ELEMENTS) {
+  if (!Array.isArray(elements) || elements.length === 0) {
     return { status: "rejected", reason: "Can't paste: no elements in the clipboard" }
+  }
+  if (elements.length > MAX_PASTED_ELEMENTS) {
+    return { status: "rejected", reason: `Paste up to ${String(MAX_PASTED_ELEMENTS)} elements at a time` }
   }
   const valid = elements.map(validElement)
   const snapshots = valid.flatMap((element) => element ?? [])
@@ -124,34 +134,12 @@ export function decodeClipboard(text: string): Decoded {
   return { status: "text", text }
 }
 
-export function groupBox(elements: readonly Box[]): Box | undefined {
-  const [first, ...rest] = elements
-  if (first === undefined) return undefined
-  let left = first.x
-  let top = first.y
-  let right = first.x + first.width
-  let bottom = first.y + first.height
-  for (const { x, y, width, height } of rest) {
-    left = Math.min(left, x)
-    top = Math.min(top, y)
-    right = Math.max(right, x + width)
-    bottom = Math.max(bottom, y + height)
-  }
-  return { x: left, y: top, width: right - left, height: bottom - top }
-}
-
 function translated(elements: readonly ElementSnapshot[], delta: Point): ElementSnapshot[] {
   return elements.map((element) => ({ ...element, x: element.x + delta.x, y: element.y + delta.y }))
 }
 
 export function translateInto(elements: readonly ElementSnapshot[], wanted: Point, canvas: Size): ElementSnapshot[] {
-  const bounds = groupBox(elements)
-  if (bounds === undefined) return []
-  const delta = {
-    x: clamp(bounds.x + wanted.x, canvas.width - bounds.width) - bounds.x,
-    y: clamp(bounds.y + wanted.y, canvas.height - bounds.height) - bounds.y,
-  }
-  return translated(elements, delta)
+  return translated(elements, clampGroupDelta(elements, wanted, canvas))
 }
 
 export function duplicated(elements: readonly ElementSnapshot[], canvas: Size): ElementSnapshot[] {
