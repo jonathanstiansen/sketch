@@ -1,11 +1,12 @@
+import { isRecord } from "./payload.ts"
 import { MIN_SIZE, groupBox, isBlankText, textBox, textLines, type Box, type Point, type Size } from "./canvas_logic.ts"
 import type { ElementSnapshot } from "./element_history.ts"
 import { clampGroupDelta } from "./selection_logic.ts"
 import { focusContext, shortcutFor, type ShortcutInput } from "./shortcuts.ts"
-import { isElementKind } from "./tools.ts"
+import { isElementKind, isLabelKind } from "./tools.ts"
 import { isSeed } from "../elements/dom.ts"
 import { isStyleToken, styleForKind, styleFrom, type ElementStyle } from "../elements/style.ts"
-import { CLIPBOARD_ACTIONS, GEOMETRY, KIND_SPECS, STYLE_PROPERTIES, type ClipboardActionId, type StyleProperty } from "../generated/manifest.ts"
+import { ANCHOR_SCALE, CLIPBOARD_ACTIONS, GEOMETRY, KIND_SPECS, STYLE_PROPERTIES, type ClipboardActionId, type StyleProperty } from "../generated/manifest.ts"
 
 export const ENVELOPE_TYPE = "sketch/elements"
 export const ENVELOPE_VERSION = 1
@@ -30,10 +31,6 @@ export function clipboardActionFor(input: ClipboardKeyInput): ClipboardActionId 
   return shortcut?.group === "clipboard" && isClipboardAction(shortcut.action) ? shortcut.action : undefined
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 function isCoordinate(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0
 }
@@ -50,6 +47,10 @@ function boxOf(value: Record<string, unknown>, points: boolean): Box | undefined
   return { x, y, width, height }
 }
 
+function pointInBox(point: unknown, box: Box): point is Point {
+  return isRecord(point) && isCoordinate(point.x) && isCoordinate(point.y) && point.x <= box.width && point.y <= box.height
+}
+
 function pointsOf(value: unknown, box: Box, kind: keyof typeof KIND_SPECS): Point[] | undefined {
   if (!Array.isArray(value)) return undefined
   const { geometry } = KIND_SPECS[kind]
@@ -57,8 +58,7 @@ function pointsOf(value: unknown, box: Box, kind: keyof typeof KIND_SPECS): Poin
   if (value.length < min || value.length > max) return undefined
   const points: Point[] = []
   for (const point of value) {
-    if (!isRecord(point) || !isCoordinate(point.x) || !isCoordinate(point.y)) return undefined
-    if (point.x > box.width || point.y > box.height) return undefined
+    if (!pointInBox(point, box)) return undefined
     points.push({ x: point.x, y: point.y })
   }
   return points
@@ -77,6 +77,14 @@ function styleOf(value: Record<string, unknown>, kind: keyof typeof KIND_SPECS):
   return styleForKind(kind, styleFrom((property) => value[property]))
 }
 
+function withLabel(snapshot: ElementSnapshot, label: unknown): ElementSnapshot | undefined {
+  if (label === undefined) return snapshot
+  if (!isLabelKind(snapshot.kind) || !isRecord(label)) return undefined
+  const { x, y } = label
+  if (!isCoordinate(x) || !isCoordinate(y) || x > ANCHOR_SCALE || y > ANCHOR_SCALE) return undefined
+  return { ...snapshot, label: { x, y } }
+}
+
 export function validElement(value: unknown): ElementSnapshot | undefined {
   if (!isRecord(value)) return undefined
   const { kind, seed } = value
@@ -87,11 +95,11 @@ export function validElement(value: unknown): ElementSnapshot | undefined {
   const text = textOf(value.text, kind)
   const style = styleOf(value, kind)
   if (points === undefined || text === undefined || style === undefined) return undefined
-  return { kind, ...box, points, text, seed, style }
+  return withLabel({ kind, ...box, points, text, seed, style }, value.label)
 }
 
-function flat({ kind, x, y, width, height, points, text, seed, style }: ElementSnapshot): Record<string, unknown> {
-  return { kind, x, y, width, height, points, text, ...style, seed }
+function flat({ kind, x, y, width, height, points, text, seed, style, label }: ElementSnapshot): Record<string, unknown> {
+  return { kind, x, y, width, height, points, text, ...style, seed, label }
 }
 
 export function encodeElements(elements: readonly ElementSnapshot[]): string {

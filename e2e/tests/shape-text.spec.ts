@@ -63,3 +63,38 @@ test("Enter types a label into a shape that every browser sees, and the label dr
     await closeSession(session)
   }
 })
+
+test("copy and undo erase retain an off-centre label", async ({ browser }) => {
+  const session = await openSharedBoard(browser, "label-copy")
+  const { pageA, pageB } = session
+  try {
+    await drawRectangle(pageA)
+    await expect(pageA.locator(rectangle)).toBeVisible()
+    await pageA.keyboard.press("Escape")
+    await clickAt(pageA, 320, 240)
+    await pageA.keyboard.press("Enter")
+    await expect(pageA.locator(editor)).toBeFocused()
+    await pageA.locator(editor).fill("Keep my place")
+    await pageA.keyboard.press("Escape")
+    await expect(pageA.locator(label)).toHaveText("Keep my place")
+    await clickAt(pageA, 220, 170)
+    await pressAt(pageA, 320, 240)
+    await moveTo(pageA, 260, 195)
+    await pageA.mouse.up()
+    await expectLabel(pageA, "250", "250")
+
+    await pageA.keyboard.press("ControlOrMeta+c")
+    await expect.poll(() => pageA.evaluate(() => navigator.clipboard.readText())).toContain("Keep my place")
+    await moveTo(pageA, 700, 320)
+    await pageA.keyboard.press("ControlOrMeta+v")
+    const positioned = pageB.locator(`${rectangle}[data-label-x="250"][data-label-y="250"]`)
+    await expect(positioned).toHaveCount(2)
+    if (evidenceDir !== undefined) await pageB.screenshot({ path: `${evidenceDir}/label-copy.png` })
+    await pageA.keyboard.press("Backspace")
+    await expect(positioned).toHaveCount(1)
+    await pageA.keyboard.press("ControlOrMeta+z")
+    await expect(positioned).toHaveCount(2)
+  } finally {
+    await closeSession(session)
+  }
+})

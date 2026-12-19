@@ -17,13 +17,29 @@ const { values: options } = parseArgs({
   },
 })
 
+function positive(name: string, raw: string): number {
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value <= 0) throw new Error(`--${name} requires a positive number`)
+  return value
+}
+
+function count(name: string, raw: string): number {
+  const value = positive(name, raw)
+  if (!Number.isSafeInteger(value)) throw new Error(`--${name} requires a whole number`)
+  return value
+}
+
+if (options.scenario !== "one-board" && options.scenario !== "many-boards") {
+  throw new Error("--scenario must be one-board or many-boards")
+}
+
 const baseUrl = options["base-url"]
 const wsUrl = baseUrl.replace(/^http/, "ws")
-const cursorHz = Number(options["cursor-hz"])
-const stepSeconds = Number(options.seconds)
-const joinConcurrency = Number(options["join-concurrency"])
-const usersPerBoard = Number(options["users-per-board"])
-const steps = options.steps.split(",").map(Number)
+const cursorHz = positive("cursor-hz", options["cursor-hz"])
+const stepSeconds = positive("seconds", options.seconds)
+const joinConcurrency = count("join-concurrency", options["join-concurrency"])
+const usersPerBoard = count("users-per-board", options["users-per-board"])
+const steps = options.steps.split(",").map((step) => count("steps", step))
 const seqStride = 10_000_000
 const heartbeatMs = 30_000
 

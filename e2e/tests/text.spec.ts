@@ -147,3 +147,24 @@ test("the 8 shortcut opens the editor; an empty or blank editor creates nothing"
     await closeSession(session)
   }
 })
+
+test("the editor counts Unicode code points and preserves text after the caret at the limit", async ({ browser }) => {
+  const session = await openSharedBoard(browser, "text-unicode")
+  const { pageA, pageB } = session
+  try {
+    await pageA.keyboard.press("t")
+    await clickAt(pageA, 300, 200)
+    const limit = Number(await pageA.locator("#canvas-viewport").getAttribute("data-max-text-length"))
+    expect(limit).toBeGreaterThan(0)
+    const text = "🖊".repeat(limit - 1) + "!"
+    await pageA.keyboard.insertText(text)
+    await expect(pageA.locator(editor)).toHaveValue(text)
+    await pageA.keyboard.press("ArrowLeft")
+    await pageA.keyboard.insertText("x")
+    await expect(pageA.locator(editor)).toHaveValue(text)
+    await pageA.keyboard.press("Escape")
+    await expect(pageB.locator(textElement)).toHaveAttribute("data-text", text)
+  } finally {
+    await closeSession(session)
+  }
+})

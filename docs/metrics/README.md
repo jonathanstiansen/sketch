@@ -35,3 +35,11 @@ node tools/complexity/report.ts --post     # also post or update the PR comment 
 ```
 
 It compares `HEAD` with its merge base on the PR's base branch; `--base REF`, `--head REF` and `--pr NUMBER` override that. A local post replaces the CI comment's text until CI next runs, and carries only the complexity table, not the gate result.
+
+## Complexity by Ash resource
+
+Run `MIX_ENV=test node tools/complexity/resources.ts` from the repository root after setup. The report discovers compiled Ash resources, including embedded ones, and uses the same scorer and limits as the trend. Each resource owns one source file. If modules start sharing files, split them or switch to module-level attribution before comparing scores.
+
+A null score means the source file has no explicit function clauses. The action and attribute counts come from Ash introspection and include defaults. They give context for declarative resources. Code in separate changes and validations contributes to the language total.
+
+See the [maintenance review](maintenance.md) for measurements, fixes and follow-up work.

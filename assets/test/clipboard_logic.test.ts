@@ -385,3 +385,11 @@ void test("an element whose style names a token outside the registry is still re
     }),
   )
 })
+
+void test("label offsets round-trip and malformed offsets reject the paste", () => {
+  const labelled = { ...rectangle, text: "Left", label: { x: 0, y: 375 } }
+  assert.deepEqual(decodeClipboard(encodeElements([labelled])), { status: "elements", elements: [labelled] })
+  for (const label of [null, { x: 1 }, { x: -1, y: 0 }, { x: 0, y: 1001 }, { x: 1.5, y: 0 }]) {
+    assert.equal(validElement({ ...validFlat, label }), undefined)
+  }
+})
