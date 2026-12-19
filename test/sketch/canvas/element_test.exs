@@ -88,6 +88,15 @@ defmodule Sketch.Canvas.ElementTest do
                )
     end
 
+    test "PostgreSQL rejects kinds outside the registry", %{board: board} do
+      assert {:error,
+              %Postgrex.Error{postgres: %{code: :check_violation, constraint: "kind_known"}}} =
+               Sketch.Repo.query(
+                 "INSERT INTO elements (kind, x, y, width, height, board_id) VALUES ('unknown', 0, 0, 120, 80, $1)",
+                 [Ecto.UUID.dump!(board.id)]
+               )
+    end
+
     test "cannot change after create", %{board: board} do
       element = Canvas.create_element!(rectangle(%{x: 1, y: 1, board_id: board.id}))
 

@@ -45,6 +45,7 @@ defmodule Sketch.Canvas.Element do
   @migrated_point_kind_order [:line, :arrow, :freedraw]
   @sql_point_kind_order Enum.filter(@migrated_point_kind_order, &(&1 in @point_kinds)) ++
                           (@point_kinds -- @migrated_point_kind_order)
+  @sql_kinds Enum.map_join(@kinds, ", ", &"'#{&1}'")
   @sql_point_kinds Enum.map_join(@sql_point_kind_order, ", ", &"'#{&1}'")
   @sql_point_counts Enum.map_join(@sql_point_kind_order, " ", fn kind ->
                       range = Geometry.point_count(kind)
@@ -126,6 +127,8 @@ defmodule Sketch.Canvas.Element do
     end
 
     check_constraints do
+      check_constraint :kind, "kind_known", check: "kind IN (#{@sql_kinds})"
+
       check_constraint :x, "x_within_canvas", check: "x >= 0 AND x + width <= #{@canvas_width}"
 
       check_constraint :y, "y_within_canvas", check: "y >= 0 AND y + height <= #{@canvas_height}"
