@@ -1275,13 +1275,7 @@ export class Canvas extends ViewHook {
       return
     }
     event.preventDefault()
-    const error = copyError(sources, selected.length)
-    if (error !== undefined) {
-      this.flash(error)
-      return
-    }
-    const ids = selected.flatMap((rect) => rect.dataset.element ?? [])
-    void this.copySelected(sources, action === "cut" ? ids : [])
+    void this.copySelected(sources, selected, action === "cut")
   }
 
   private selectedElements(): SVGElement[] {
@@ -1290,7 +1284,13 @@ export class Canvas extends ViewHook {
     )
   }
 
-  private async copySelected(sources: readonly ElementSnapshot[], cutIds: readonly string[]): Promise<void> {
+  private async copySelected(sources: readonly ElementSnapshot[], selected: readonly SVGElement[], cut: boolean): Promise<void> {
+    const error = copyError(sources, selected.length)
+    if (error !== undefined) {
+      this.flash(error)
+      return
+    }
+    const cutIds = cut ? selected.flatMap((rect) => rect.dataset.element ?? []) : []
     if (!(await writeClipboardText(encodeElements(sources)))) {
       this.flash("Couldn't copy to the clipboard")
       return
