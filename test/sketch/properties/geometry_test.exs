@@ -172,7 +172,7 @@ defmodule Sketch.Properties.GeometryTest do
       String.replace(text, [" ", "\t", "\n", "\r"], "") != ""
   end
 
-  defp text_fits?(:note, text) do
+  defp text_fits?(kind, text) when kind in [:note, :rectangle, :diamond, :ellipse] do
     length(String.codepoints(text)) <= @max_text_length and not String.contains?(text, "\u0000")
   end
 
